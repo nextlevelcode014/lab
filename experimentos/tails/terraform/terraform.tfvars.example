@@ -1,0 +1,4 @@
+proxmox_endpoint  = "https://proxmox.<tailnet>.ts.net:8006"
+proxmox_api_token = "lab@pve!terraform=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+node_name         = "proxmox"
+tails_iso         = "tails-amd64-0.0.iso" # Substitua pelo nome do arquivo verificado.
