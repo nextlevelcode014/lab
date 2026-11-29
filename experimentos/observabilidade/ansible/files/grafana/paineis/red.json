@@ -1,7 +1,7 @@
 {
   "uid": "lab-red",
-  "title": "Lab: taxa, erros e latência",
-  "description": "Ensaio 1.1 do plano de observabilidade. Versionado no lab: editar o JSON, não a interface.",
+  "title": "Lab: taxa, erros, latência e logs",
+  "description": "Ensaios 1.1 e 1.2 do plano de observabilidade: métricas no alto, logs da mesma janela embaixo. Versionado no lab: editar o JSON, não a interface.",
   "tags": [
     "lab",
     "red"
@@ -14,7 +14,7 @@
     "to": "now"
   },
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "panels": [
     {
       "id": 1,
@@ -399,6 +399,90 @@
           "mode": "multi",
           "sort": "desc"
         }
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Linhas de erro no log, por serviço",
+      "description": "Contagem de linhas com nivel=erro no Loki. Deve acompanhar a taxa de 5xx das métricas: as duas contam o mesmo evento por caminhos diferentes.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "refId": "A",
+          "queryType": "range",
+          "expr": "sum by (servico) (count_over_time({ambiente=\"lab\", servico=~\"frontend|backend\"} | json | nivel=\"erro\" [$__auto]))",
+          "legendFormat": "{{servico}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "logs",
+      "title": "Erros e falhas injetadas",
+      "description": "Linhas com nivel erro ou aviso (o aviso é a injeção em /falha). Abra uma linha para ver a requisicao e procurá-la no outro serviço.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "refId": "A",
+          "queryType": "range",
+          "expr": "{ambiente=\"lab\", servico=~\"frontend|backend\"} | json | nivel=~\"erro|aviso\""
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "prettifyLogMessage": false
       }
     }
   ],

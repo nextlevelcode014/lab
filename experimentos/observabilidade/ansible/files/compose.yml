@@ -1,6 +1,17 @@
-# Stack do ensaio de observabilidade (etapa 1.1 do plano do infra).
-# As apps só respondem dentro da VM (127.0.0.1): é por ali que o README
-# injeta falha e lê o /metrics. Prometheus e Grafana ficam na tailnet.
+# Stack do ensaio de observabilidade (etapas 1.1 e 1.2 do plano do infra).
+# As apps, o Loki e o Alloy só respondem dentro da VM (127.0.0.1): é por ali
+# que o README injeta falha e consulta. Prometheus e Grafana ficam na tailnet.
+# O .env deste diretório só tem o que o compose interpola (JOURNAL_GID); a
+# senha do Grafana mora no grafana.env.
+
+# Todo container escreve no journal do host, com o nome do serviço do
+# compose num campo próprio (COM_DOCKER_COMPOSE_SERVICE). É de lá que o
+# Alloy lê: sem socket do Docker, que daria a ele o controle do host.
+x-logging: &logging
+  driver: journald
+  options:
+    tag: "{{.Name}}"
+    labels: com.docker.compose.service
 
 x-app: &app
   # Sem `image:` de propósito. Com o mesmo nome nos três, o compose roda os
@@ -9,6 +20,7 @@ x-app: &app
   # São três imagens (IDs diferentes) com as mesmas camadas, que vêm do
   # cache: o custo é só o espaço dos metadados.
   build: ./apps
+  logging: *logging
   # O Python como PID 1 ignora o SIGTERM; o init repassa, e o stop é
   # imediato em vez de esperar os 10 s do kill.
   init: true
@@ -52,11 +64,53 @@ services:
       - prometheus-dados:/prometheus
     ports:
       - "9090:9090"
+    logging: *logging
+    restart: unless-stopped
+
+  # Monolítico (um processo faz tudo), armazenamento em disco local: o modo
+  # que o plano manda avaliar primeiro.
+  loki:
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./loki.yml:/etc/loki/loki.yml:ro
+      - loki-dados:/loki
+    ports:
+      - "127.0.0.1:3100:3100"
+    logging: *logging
+    restart: unless-stopped
+
+  # Usuário alloy da própria imagem (a imagem roda como root por padrão) e
+  # só o grupo que lê o journal. O journal entra somente leitura; o
+  # machine-id é como a biblioteca acha o diretório certo dentro dele.
+  alloy:
+    image: grafana/alloy:v1.22.0
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      # Sem estatística de uso para a Grafana Labs.
+      - --disable-reporting
+      - /etc/alloy/config.alloy
+    user: "473:473"
+    group_add:
+      - "${JOURNAL_GID:?gid do systemd-journal no .env}"
+    volumes:
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+      - /var/log/journal:/var/log/journal:ro
+      - /run/log/journal:/run/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+      - alloy-dados:/var/lib/alloy/data
+    ports:
+      - "127.0.0.1:12345:12345"
+    depends_on:
+      - loki
+    logging: *logging
     restart: unless-stopped
 
   grafana:
     image: grafana/grafana:13.3.2
-    env_file: .env
+    env_file: grafana.env
     environment:
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_AUTH_ANONYMOUS_ENABLED: "false"
@@ -74,8 +128,12 @@ services:
       - "3000:3000"
     depends_on:
       - prometheus
+      - loki
+    logging: *logging
     restart: unless-stopped
 
 volumes:
   prometheus-dados:
   grafana-dados:
+  loki-dados:
+  alloy-dados:

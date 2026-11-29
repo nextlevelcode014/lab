@@ -5,17 +5,21 @@ PAPEL=backend   GET / responde; /falha injeta latência e erro em memória.
 PAPEL=gerador   manda requisições ao frontend a uma taxa fixa.
 
 frontend e backend expõem /metrics no formato do Prometheus e escrevem um
-log JSON por requisição no stdout (é o que o Alloy vai ler na etapa 1.2).
+log JSON por requisição no stdout, que o Docker manda ao journal e o Alloy
+leva ao Loki. Cada requisição tem um ID (`requisicao`): o frontend cria e
+repassa ao backend no cabeçalho X-Request-Id, e os dois o põem no log.
 Nada fica em disco: reiniciar o container zera a falha injetada.
 """
 
 import json
 import os
 import random
+import re
 import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -66,6 +70,13 @@ INJECAO_ERRO = None
 falha = {"latencia_ms": 0, "erro": 0.0}
 falha_trava = threading.Lock()
 
+# Um thread por requisição (ThreadingHTTPServer): o ID da requisição em
+# atendimento fica no thread, e todo log dela o leva sem passar de mão em mão.
+contexto = threading.local()
+# Só aceita do cabeçalho um ID com cara de ID: o valor vai para o log, e
+# texto livre ali seria uma porta para injetar linhas falsas.
+ID_VALIDO = re.compile(r"[0-9a-f]{8,32}")
+
 
 def log(nivel, msg, **campos):
     linha = {
@@ -75,6 +86,9 @@ def log(nivel, msg, **campos):
         "msg": msg,
         **campos,
     }
+    requisicao = getattr(contexto, "requisicao", None)
+    if requisicao:
+        linha["requisicao"] = requisicao
     print(json.dumps(linha, ensure_ascii=False), flush=True)
 
 
@@ -108,6 +122,10 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         rota = url.path if url.path in ROTAS else "outra"
+        recebido = self.headers.get("X-Request-Id", "")
+        contexto.requisicao = (
+            recebido if ID_VALIDO.fullmatch(recebido) else uuid.uuid4().hex[:16]
+        )
         inicio = time.perf_counter()
         try:
             status, corpo = self.rotear(metodo, rota, parse_qs(url.query))
@@ -147,7 +165,10 @@ class Handler(BaseHTTPRequestHandler):
 def chamar_backend():
     inicio = time.perf_counter()
     try:
-        with urllib.request.urlopen(BACKEND_URL, timeout=2) as resposta:
+        pedido = urllib.request.Request(
+            BACKEND_URL, headers={"X-Request-Id": contexto.requisicao}
+        )
+        with urllib.request.urlopen(pedido, timeout=2) as resposta:
             corpo = json.load(resposta)
         resultado = "ok"
     except urllib.error.HTTPError as erro:

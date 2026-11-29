@@ -2,9 +2,9 @@
 
 Etapa 1 do [plano de observabilidade do infra](https://forge.nextlevelcode.pro/nextlevelcode/infra/src/branch/main/docs/planos/observabilidade.md):
 investigar à mão, com dados fictícios, antes de levar qualquer coleta à
-produção. Este experimento cobre a **1.1**: métricas com Prometheus e
-painéis no Grafana. A 1.2 (logs com Alloy e Loki) e a 1.3 (regra de alerta)
-entram aqui depois, cada uma no seu PR.
+produção. Este experimento cobre a **1.1** (métricas com Prometheus e
+painéis no Grafana) e a **1.2** (logs com Alloy e Loki, na mesma janela das
+métricas). A 1.3 (regra de alerta) entra aqui depois, no seu PR.
 
 Roda numa **VM** (905, `lab-observabilidade`, `10.60.0.105`): Docker em LXC
 precisa de `keyctl`, que só o `root@pam` liga (AGENTS.md da raiz).
@@ -14,8 +14,22 @@ precisa de `keyctl`, que só o `root@pam` liga (AGENTS.md da raiz).
 | `backend` | responde `GET /` em 5–20 ms; `POST /falha` injeta latência e erro, em memória |
 | `frontend` | `GET /` chama o backend (timeout de 2 s) e devolve; 502 se o backend falhar |
 | `gerador` | 5 requisições por segundo no frontend, sem esperar a anterior |
-| `prometheus` | coleta o `/metrics` das duas apps a cada 15 s; retenção de 15 dias |
-| `grafana` | fonte de dados e painel declarados em arquivo (`ansible/files/grafana/`) |
+| `prometheus` | coleta o `/metrics` das duas apps, do Loki e do Alloy a cada 15 s; retenção de 15 dias |
+| `loki` | guarda os logs, monolítico e em disco local; retenção de 7 dias |
+| `alloy` | lê o journal da VM e manda ao Loki as linhas dos containers do compose |
+| `grafana` | fontes de dados e painel declarados em arquivo (`ansible/files/grafana/`) |
+
+Os logs vão do container ao **journal** da VM (driver `journald` do
+Docker) e de lá ao Loki, pelo Alloy. Ele lê o journal em modo somente
+leitura, sem root, só com o grupo `systemd-journal`. Assim não precisa do
+socket do Docker: montado no container, mesmo `:ro`, o socket dá controle
+total do Docker, e portanto do host. `docker compose logs` continua
+funcionando com esse driver.
+
+Rótulos no Loki: só `servico` e `ambiente`. O resto (nível, status, o ID da
+requisição) fica no JSON da linha e se filtra com `| json`. Cada combinação
+de rótulos é um stream separado: um ID como rótulo criaria um stream por
+requisição.
 
 As três apps saem do mesmo Dockerfile (`ansible/files/apps/`), em Python com o
 [`prometheus_client`](https://github.com/prometheus/client_python), versão
@@ -63,8 +77,9 @@ mudam o que mudou. Confira:
 
 - `lab-observabilidade` aparece na tailnet com `tag:lab` e *Ephemeral*;
 - `http://lab-observabilidade:3000` abre o login do Grafana (usuário
-  `admin`, senha do vault), com o painel *Lab → Lab: taxa, erros e latência*;
-- `http://lab-observabilidade:9090` abre o Prometheus.
+  `admin`, senha do vault), com o painel *Lab → Lab: taxa, erros, latência e logs*;
+- `http://lab-observabilidade:9090` abre o Prometheus, com os cinco alvos `UP`;
+- na VM, `curl -s 127.0.0.1:3100/ready` responde `ready`.
 
 O nome curto, com o `http://` digitado: o `ts.net` está na lista de HSTS
 dos navegadores, e a stack só fala HTTP.
@@ -159,8 +174,96 @@ consultas mostram a mudança na janela certa.
    os dois; só a duração os separa. `sudo docker compose start backend`
    traz de volta.
 
-Os logs JSON de cada requisição já saem no stdout
-(`sudo docker compose logs -f frontend`): é o que a 1.2 vai levar ao Loki.
+## Testar os logs (1.2)
+
+As consultas LogQL rodam no Grafana, em *Explore* com a fonte *Loki*. Os
+`curl` continuam sendo de dentro da VM. Cada requisição tem um ID
+(`requisicao`): o frontend gera, manda ao backend no cabeçalho
+`X-Request-Id`, e os dois o põem em todas as linhas daquela requisição.
+
+9. **O que chegou.** `curl -s 127.0.0.1:3100/loki/api/v1/labels` lista
+   `ambiente` e `servico`, e nenhum outro rótulo (o `job` que o Alloy põe
+   sozinho sai no `config.alloy`);
+   `curl -s 127.0.0.1:3100/loki/api/v1/label/servico/values` lista os
+   serviços do compose. No Explore, `{servico="backend"}` mostra as linhas
+   chegando, e `{servico="backend"} | json` mostra os campos de cada uma.
+
+10. **Achar uma falha conhecida.** `curl -s -X POST '127.0.0.1:8081/falha?erro=0.3'`
+    e anote a hora. Espere uns 2 minutos e procure:
+
+    ```logql
+    {servico="backend"} | json | status >= 500
+    ```
+
+    Confira: as linhas começam na hora anotada, logo depois da linha
+    `falha injetada` (nível `aviso`). Agora conte:
+
+    ```logql
+    sum by (servico) (count_over_time({ambiente="lab"} | json | nivel="erro" [1m]))
+    ```
+
+    Confira: o backend fica perto de 90 linhas por minuto (5 req/s × 30%
+    × 60 s), o mesmo número que `rate(http_requests_total{status="500"}[1m]) * 60`
+    dá no Prometheus. São duas contagens do mesmo evento por caminhos
+    diferentes. O frontend fica perto do dobro: cada falha gera duas linhas
+    dele (`backend falhou` e o `502`). Volte com
+    `curl -s -X POST '127.0.0.1:8081/falha?erro=0'`.
+
+11. **Seguir uma requisição.** `curl -s -X POST '127.0.0.1:8081/falha?latencia_ms=3000'`.
+    Pegue o `requisicao` de uma linha do frontend com `"status": 502` e
+    procure em todos os serviços:
+
+    ```logql
+    {ambiente="lab"} | json | requisicao="<id>"
+    ```
+
+    Confira: três linhas. No frontend, `backend falhou` e o `502` aos ~2 s.
+    No backend, `cliente desconectou antes da resposta`, com status 200 e
+    ~3000 ms, cerca de 1 s depois. É o que a métrica do passo 6 não
+    contava: o backend respondeu, só que tarde demais para quem esperava.
+    Volte com `curl -s -X POST '127.0.0.1:8081/falha?latencia_ms=0'`.
+
+12. **Filtrar antes de interpretar.** Compare, no Explore, as estatísticas
+    da consulta (*Query inspector*) destas duas:
+
+    ```logql
+    {servico="frontend"} | json | status = 502
+    ```
+
+    ```logql
+    {servico="frontend"} |= `"status": 502` | json
+    ```
+
+    O resultado é o mesmo, e as duas **leem as mesmas linhas** do disco: quem
+    decide o que se lê é o seletor `{…}`, que escolhe os streams pelo
+    índice. O que muda é o trabalho depois: a segunda descarta por texto e
+    só interpreta o JSON das linhas que sobram, então gasta menos CPU (no
+    ensaio, 18 ms contra 26 ms). Tudo depois do `|` varre o conteúdo das
+    linhas na janela. É por isso que o índice do Loki é pequeno, e também
+    por isso que uma consulta sem seletor estreito custa caro.
+
+13. **O journal segura o atraso.** `cd /srv/observabilidade && sudo docker compose stop alloy`,
+    espere 1 minuto e `sudo docker compose start alloy`. Confira: em
+    `sum by (servico) (count_over_time({servico="frontend"}[1m]))` não há
+    buraco. O Alloy guarda no volume dele até onde leu (o cursor do
+    journal) e, ao voltar, envia o que se acumulou. O limite desse
+    intervalo é a retenção do journal da VM, não o Alloy.
+
+14. **Volume.** No Prometheus:
+
+    ```promql
+    sum(rate(loki_distributor_bytes_received_total[5m])) * 86400
+    ```
+
+    dá os bytes recebidos por dia nesse ritmo, logs da própria stack
+    (Grafana, Loki, Alloy) incluídos, e
+    `sudo du -sh /var/lib/docker/volumes/observabilidade_loki-dados` mostra
+    o que o Loki ocupa depois de comprimir. São os dois números que o plano
+    pede antes de fixar a retenção na produção.
+
+**Critério de saída da etapa 1.** A mesma falha se reproduz e se explica à
+mão: a janela pelas métricas, o que aconteceu pelos logs da mesma janela.
+Passos 4–6 e 10–11.
 
 ## Destruir
 
@@ -183,5 +286,11 @@ reaplicável.
   o plano pede medir antes de fixar retenção e tamanho na produção.
 - Quanto tempo cada mudança leva para aparecer no p95 e na razão de erros,
   e o que muda trocando `[1m]` por `[5m]` nas consultas.
-- O que o painel não responde: *por que* o backend ficou lento. Essa é a
-  pergunta dos logs, na 1.2.
+- O que o painel não responde: *por que* o backend ficou lento. Os logs
+  dizem o que aconteceu, mas não por quê; neste ensaio, o porquê é a
+  falha injetada, que aparece no log como `aviso`.
+- Quanto o Loki e o Alloy custam em RAM e CPU perto do Prometheus.
+- Nos primeiros segundos depois de subir, o Loki recusa os envios com
+  `500 empty ring` (o ingester ainda não entrou no anel), e o Alloy tenta
+  de novo sozinho. Confira em `loki_write_dropped_entries_total` (no
+  Prometheus) que nada se perdeu.

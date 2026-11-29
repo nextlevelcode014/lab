@@ -1,6 +1,6 @@
 ---
-# Ensaio de observabilidade (etapa 1.1 do plano do infra): duas apps HTTP,
-# um gerador de carga, Prometheus e Grafana num compose. Tailscale com
+# Ensaio de observabilidade (etapas 1.1 e 1.2 do plano do infra): duas apps
+# HTTP, um gerador de carga, Prometheus, Loki, Alloy e Grafana num compose. Tailscale com
 # tag:lab (auth key efêmera, do vault do lab), Docker dos pacotes do Ubuntu.
 # O Ansible chega à VM saltando pelo Proxmox (ansible.cfg); o Grafana e o
 # Prometheus, pela tailnet. O começo (vault, SSH, cloud-init, DNS, Tailscale)
@@ -136,15 +136,41 @@
         mode: "0644"
       register: obs_apps
 
-    - name: Gravar o compose e a configuração do Prometheus
+    - name: Gravar o compose
       ansible.builtin.copy:
-        src: "{{ item }}"
-        dest: "{{ obs_dir }}/{{ item }}"
+        src: compose.yml
+        dest: "{{ obs_dir }}/compose.yml"
+        mode: "0644"
+
+    # Cada arquivo leva o serviço que o lê: é ele que reinicia se o arquivo
+    # mudar (mais abaixo).
+    - name: Gravar as configurações do Prometheus, do Loki e do Alloy
+      ansible.builtin.copy:
+        src: "{{ item.arquivo }}"
+        dest: "{{ obs_dir }}/{{ item.arquivo }}"
         mode: "0644"
       loop:
-        - compose.yml
-        - prometheus.yml
+        - { arquivo: prometheus.yml, servico: prometheus }
+        - { arquivo: loki.yml, servico: loki }
+        - { arquivo: config.alloy, servico: alloy }
+      loop_control:
+        label: "{{ item.arquivo }}"
       register: obs_config
+
+    # O Alloy roda sem root e lê o journal pelo grupo dono dele, cujo GID
+    # varia de máquina para máquina.
+    - name: Ler o GID do grupo do journal
+      ansible.builtin.getent:
+        database: group
+        key: systemd-journal
+
+    - name: Gravar o que o compose interpola
+      ansible.builtin.copy:
+        dest: "{{ obs_dir }}/.env"
+        mode: "0644"
+        content: |
+          # Gerido pelo Ansible. Lido pelo compose para interpolar o compose.yml.
+          JOURNAL_GID={{ ansible_facts.getent_group['systemd-journal'][1] }}
 
     # Provisionamento e painéis: o Grafana lê os painéis do diretório a cada
     # poucos segundos, mas a fonte de dados só na partida.
@@ -158,8 +184,8 @@
 
     - name: Gravar a senha do admin do Grafana
       ansible.builtin.template:
-        src: env.j2
-        dest: "{{ obs_dir }}/.env"
+        src: grafana.env.j2
+        dest: "{{ obs_dir }}/grafana.env"
         mode: "0600"
       register: obs_env
       no_log: true
@@ -170,12 +196,12 @@
         build: "{{ 'always' if obs_apps is changed else 'policy' }}"
         pull: missing
 
-    # Arquivo montado não recria o container: a config nova do Prometheus e
-    # a fonte de dados do Grafana só valem depois de reiniciar quem lê.
-    - name: Reiniciar o Prometheus com a configuração nova
+    # Arquivo montado não recria o container: a config nova e a fonte de
+    # dados do Grafana só valem depois de reiniciar quem lê.
+    - name: Reiniciar quem lê uma configuração nova
       community.docker.docker_compose_v2:
         project_src: "{{ obs_dir }}"
-        services: [prometheus]
+        services: "{{ obs_config.results | selectattr('changed') | map(attribute='item.servico') | list }}"
         state: restarted
       when: obs_config is changed
 
@@ -191,6 +217,24 @@
         url: http://127.0.0.1:9090/-/ready
       register: obs_prometheus
       until: obs_prometheus.status == 200
+      retries: 30
+      delay: 2
+
+    # O Loki só responde "ready" depois que o ingester entra no anel, alguns
+    # segundos após a partida.
+    - name: Esperar o Loki ficar pronto
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3100/ready
+      register: obs_loki
+      until: obs_loki.status == 200
+      retries: 45
+      delay: 2
+
+    - name: Esperar o Alloy ficar pronto
+      ansible.builtin.uri:
+        url: http://127.0.0.1:12345/-/ready
+      register: obs_alloy
+      until: obs_alloy.status == 200
       retries: 30
       delay: 2
 

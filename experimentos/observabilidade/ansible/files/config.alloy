@@ -1,0 +1,50 @@
+// Do journal do host ao Loki. Só entram os containers do compose: uma
+// entrada sem o campo COM_DOCKER_COMPOSE_SERVICE é do host (sshd, kernel) e
+// fica de fora por enquanto; o plano manda começar pelos logs que
+// respondem às perguntas do ensaio.
+//
+// Rótulos: servico e ambiente, e mais nada. Nível, status e o ID da
+// requisição estão no JSON da linha e se filtram com `| json` na consulta.
+// Cada combinação de rótulos é um stream no Loki: um ID ali criaria um
+// stream por requisição.
+
+loki.relabel "journal" {
+  forward_to = []
+
+  rule {
+    source_labels = ["__journal_com_docker_compose_service"]
+    regex         = ".+"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__journal_com_docker_compose_service"]
+    target_label  = "servico"
+  }
+}
+
+loki.source.journal "containers" {
+  // Na primeira leitura, não volta mais que isto no journal.
+  max_age        = "12h"
+  labels         = { ambiente = "lab" }
+  relabel_rules  = loki.relabel.journal.rules
+  forward_to     = [loki.relabel.rotulos.receiver]
+}
+
+// O loki.source.journal põe sozinho job="loki.source.journal.containers",
+// depois das relabel_rules. Constante, não pesa no índice, mas foge da
+// regra de dois rótulos; sai aqui, no caminho para o Loki.
+loki.relabel "rotulos" {
+  forward_to = [loki.write.local.receiver]
+
+  rule {
+    action = "labeldrop"
+    regex  = "job"
+  }
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

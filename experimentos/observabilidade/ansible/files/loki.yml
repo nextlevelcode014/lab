@@ -1,0 +1,46 @@
+# Loki monolítico com disco local: um processo, sem anel distribuído, sem
+# objeto em nuvem. Retenção de 7 dias, aplicada pelo compactor; o plano pede
+# medir o crescimento antes de fixar a da produção.
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  log_level: warn
+
+common:
+  path_prefix: /loki
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+
+schema_config:
+  configs:
+    - from: "2026-01-01"
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+limits_config:
+  retention_period: 168h
+  # O Loki 3 cria sozinho um rótulo service_name a partir de nomes que ele
+  # conhece (service, app, job…). `servico` não está na lista, e todo
+  # stream ganharia service_name="unknown_service". Os rótulos são os do
+  # Alloy, e só eles.
+  discover_service_name: []
+
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+
+# Sem estatística de uso para a Grafana Labs.
+analytics:
+  reporting_enabled: false
