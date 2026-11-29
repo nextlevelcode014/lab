@@ -1,0 +1,210 @@
+---
+# Ensaio de observabilidade (etapa 1.1 do plano do infra): duas apps HTTP,
+# um gerador de carga, Prometheus e Grafana num compose. Tailscale com
+# tag:lab (auth key efêmera, do vault do lab), Docker dos pacotes do Ubuntu.
+# O Ansible chega à VM saltando pelo Proxmox (ansible.cfg); o Grafana e o
+# Prometheus, pela tailnet. O começo (vault, SSH, cloud-init, DNS, Tailscale)
+# é cópia do playbook do audiobookshelf.
+- name: Observabilidade no lab
+  hosts: observabilidade
+  become: true
+  gather_facts: false
+  vars_files:
+    - "{{ playbook_dir }}/../../../vault.yml"
+  vars:
+    obs_dir: /srv/observabilidade
+
+  pre_tasks:
+    - name: Exigir a auth key do Tailscale e a senha do Grafana no vault
+      ansible.builtin.assert:
+        that:
+          - vault_tailscale_authkey is defined and vault_tailscale_authkey | length > 0
+          - vault_observabilidade_grafana_senha is defined and vault_observabilidade_grafana_senha | length >= 12
+        fail_msg: >-
+          Falta vault_tailscale_authkey (docs/tailscale.md) ou
+          vault_observabilidade_grafana_senha, com 12 caracteres ou mais
+          (README do experimento), no vault.yml da raiz do lab.
+      run_once: true
+
+    - name: Esperar o SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+    # Mesmo motivo do experimento coolify: sem esperar, o apt briga pela
+    # trava com o cloud-init. O rc 2 é só o aviso de `user:` DEPRECATED.
+    - name: Esperar o cloud-init terminar
+      ansible.builtin.command: cloud-init status --wait --format json
+      register: lab_cloud_init
+      changed_when: false
+      failed_when: >-
+        lab_cloud_init.rc not in [0, 2]
+        or (lab_cloud_init.stdout | from_json).errors | length > 0
+
+    # DNS por TLS (porta 853): Quad9 primeiro e Cloudflare de reserva. A
+    # rede de casa já bloqueou o Quad9 inteiro (53, 853 e 443) e deixou a
+    # Cloudflare passar; o resolved troca de servidor sozinho quando um
+    # falha. Cifrado, a rede também não vê o que o lab consulta.
+    #
+    # Os servidores vão no link eth0, com o nome para validar o certificado
+    # (#dns.quad9.net). O cloud-init já põe o Quad9 ali, mas sem nome, e o
+    # resolved usa o servidor do link antes do global: com TLS e sem nome, a
+    # consulta não completa. O DNS= vazio apaga a lista do netplan.
+    - name: Criar os diretórios de config do DNS
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - /etc/systemd/network/10-netplan-eth0.network.d
+        - /etc/systemd/resolved.conf.d
+
+    - name: Pôr o Quad9 e a Cloudflare com nome no eth0
+      ansible.builtin.copy:
+        dest: /etc/systemd/network/10-netplan-eth0.network.d/lab-dns.conf
+        mode: "0644"
+        content: |
+          # Gerido pelo Ansible (experimento do lab).
+          [Network]
+          DNS=
+          DNS=9.9.9.9#dns.quad9.net 1.1.1.1#cloudflare-dns.com 149.112.112.112#dns.quad9.net 1.0.0.1#cloudflare-dns.com
+          DNSOverTLS=yes
+      register: lab_dns_link
+
+    - name: Exigir TLS no resolved
+      ansible.builtin.copy:
+        dest: /etc/systemd/resolved.conf.d/lab-dns.conf
+        mode: "0644"
+        content: |
+          # Gerido pelo Ansible (experimento do lab).
+          [Resolve]
+          DNSOverTLS=yes
+      register: lab_dns_resolved
+
+    - name: Aplicar o DNS no eth0
+      ansible.builtin.shell: networkctl reload && networkctl reconfigure eth0
+      when: lab_dns_link is changed
+      changed_when: true
+
+    - name: Aplicar o DNS no resolved
+      ansible.builtin.systemd_service:
+        name: systemd-resolved
+        state: restarted
+      when: lab_dns_link is changed or lab_dns_resolved is changed
+
+    - name: Coletar fatos
+      ansible.builtin.setup:
+
+  roles:
+    - role: artis3n.tailscale.machine
+      vars:
+        tailscale_authkey: "{{ vault_tailscale_authkey }}"
+        # --accept-dns=false: o DNS da tailnet aponta primeiro para o AdGuard
+        # do Pi, que a ACL não deixa o tag:lab alcançar; a VM fica no DNS
+        # por TLS acima.
+        tailscale_args: "--ssh --accept-dns=false --hostname={{ inventory_hostname }}"
+
+
+  tasks:
+    # Docker do próprio Ubuntu, não do repo da Docker: num lab descartável,
+    # um pacote a menos para configurar vale mais que a versão mais nova. O
+    # buildx é o que o `compose build` usa para a imagem das apps.
+    - name: Instalar o Docker, o compose e o buildx
+      ansible.builtin.apt:
+        name:
+          - docker.io
+          - docker-compose-v2
+          - docker-buildx
+        update_cache: true
+
+    - name: Criar os diretórios da stack
+      ansible.builtin.file:
+        path: "{{ obs_dir }}/{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - ""
+        - apps
+        - grafana
+        - grafana/paineis
+
+    # A imagem só é reconstruída quando o código das apps muda; no resto das
+    # reaplicações o compose reaproveita a que já existe.
+    - name: Gravar o código das apps
+      ansible.builtin.copy:
+        src: apps/
+        dest: "{{ obs_dir }}/apps/"
+        mode: "0644"
+      register: obs_apps
+
+    - name: Gravar o compose e a configuração do Prometheus
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ obs_dir }}/{{ item }}"
+        mode: "0644"
+      loop:
+        - compose.yml
+        - prometheus.yml
+      register: obs_config
+
+    # Provisionamento e painéis: o Grafana lê os painéis do diretório a cada
+    # poucos segundos, mas a fonte de dados só na partida.
+    - name: Gravar o provisionamento e os painéis do Grafana
+      ansible.builtin.copy:
+        src: grafana/
+        dest: "{{ obs_dir }}/grafana/"
+        mode: "0644"
+        directory_mode: "0755"
+      register: obs_grafana
+
+    - name: Gravar a senha do admin do Grafana
+      ansible.builtin.template:
+        src: env.j2
+        dest: "{{ obs_dir }}/.env"
+        mode: "0600"
+      register: obs_env
+      no_log: true
+
+    - name: Subir a stack
+      community.docker.docker_compose_v2:
+        project_src: "{{ obs_dir }}"
+        build: "{{ 'always' if obs_apps is changed else 'policy' }}"
+        pull: missing
+
+    # Arquivo montado não recria o container: a config nova do Prometheus e
+    # a fonte de dados do Grafana só valem depois de reiniciar quem lê.
+    - name: Reiniciar o Prometheus com a configuração nova
+      community.docker.docker_compose_v2:
+        project_src: "{{ obs_dir }}"
+        services: [prometheus]
+        state: restarted
+      when: obs_config is changed
+
+    - name: Reiniciar o Grafana com o provisionamento novo
+      community.docker.docker_compose_v2:
+        project_src: "{{ obs_dir }}"
+        services: [grafana]
+        state: restarted
+      when: obs_grafana is changed or obs_env is changed
+
+    - name: Esperar o Prometheus ficar pronto
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9090/-/ready
+      register: obs_prometheus
+      until: obs_prometheus.status == 200
+      retries: 30
+      delay: 2
+
+    - name: Esperar o Grafana responder
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3000/api/health
+      register: obs_grafana_saude
+      until: obs_grafana_saude.status == 200
+      retries: 30
+      delay: 2
+
+    - name: Onde abrir
+      ansible.builtin.debug:
+        msg: >-
+          Grafana: http://{{ inventory_hostname }}:3000 (usuário admin, senha
+          do vault). Prometheus: http://{{ inventory_hostname }}:9090/targets.
+          Pela tailnet.

@@ -1,0 +1,187 @@
+# Observabilidade
+
+Etapa 1 do [plano de observabilidade do infra](https://forge.nextlevelcode.pro/nextlevelcode/infra/src/branch/main/docs/planos/observabilidade.md):
+investigar à mão, com dados fictícios, antes de levar qualquer coleta à
+produção. Este experimento cobre a **1.1**: métricas com Prometheus e
+painéis no Grafana. A 1.2 (logs com Alloy e Loki) e a 1.3 (regra de alerta)
+entram aqui depois, cada uma no seu PR.
+
+Roda numa **VM** (905, `lab-observabilidade`, `10.60.0.105`): Docker em LXC
+precisa de `keyctl`, que só o `root@pam` liga (AGENTS.md da raiz).
+
+| Container | O que faz |
+|---|---|
+| `backend` | responde `GET /` em 5–20 ms; `POST /falha` injeta latência e erro, em memória |
+| `frontend` | `GET /` chama o backend (timeout de 2 s) e devolve; 502 se o backend falhar |
+| `gerador` | 5 requisições por segundo no frontend, sem esperar a anterior |
+| `prometheus` | coleta o `/metrics` das duas apps a cada 15 s; retenção de 15 dias |
+| `grafana` | fonte de dados e painel declarados em arquivo (`ansible/files/grafana/`) |
+
+As três apps saem do mesmo Dockerfile (`ansible/files/apps/`), em Python com o
+[`prometheus_client`](https://github.com/prometheus/client_python), versão
+e hash fixos no `requirements.txt`. A imagem é construída na VM.
+
+## Antes, uma vez
+
+- Proxmox preparado: [docs/proxmox.md](../../docs/proxmox.md)
+- `tag:lab` na ACL, auth key e `vault.yml`: [docs/tailscale.md](../../docs/tailscale.md)
+- Rede do lab no Proxmox (`vmbr2`): `ansible/docs/proxmox.md` do repo `infra`, "Rede do lab".
+- SSH até as VMs do lab: [docs/proxmox.md](../../docs/proxmox.md), seção 5.
+- Tailscale SSH do Proxmox autenticado: `ssh root@proxmox true`.
+- **Senha do admin do Grafana no vault do lab.** Manual porque segredo não
+  entra no Git, e o vault só abre com a senha que só você tem. Na raiz do
+  `lab`:
+
+  ```bash
+  ansible-vault edit vault.yml
+  ```
+
+  Acrescente `vault_observabilidade_grafana_senha: "<senha com 12+ caracteres>"`
+  e guarde a mesma senha no Vaultwarden. Confira:
+  `ansible-vault view vault.yml | grep -c vault_observabilidade_grafana_senha`
+  responde `1`. Sem ela, o playbook para no primeiro passo e diz o que falta.
+
+## Subir
+
+```bash
+cd experimentos/observabilidade/terraform
+cp terraform.tfvars.example terraform.tfvars   # token do lab@pve + sua chave pública
+terraform init
+terraform plan
+terraform apply
+```
+
+Confira: `terraform output ip` mostra `10.60.0.105`.
+
+```bash
+cd ../ansible
+ansible-playbook playbook.yml   # pede a senha do vault do lab
+```
+
+O primeiro run baixa as imagens e constrói a das apps; os seguintes só
+mudam o que mudou. Confira:
+
+- `lab-observabilidade` aparece na tailnet com `tag:lab` e *Ephemeral*;
+- `http://lab-observabilidade:3000` abre o login do Grafana (usuário
+  `admin`, senha do vault), com o painel *Lab → Lab: taxa, erros e latência*;
+- `http://lab-observabilidade:9090` abre o Prometheus.
+
+O nome curto, com o `http://` digitado: o `ts.net` está na lista de HSTS
+dos navegadores, e a stack só fala HTTP.
+
+## Testar
+
+Os comandos com `curl` rodam **dentro da VM**: as apps só escutam no
+`127.0.0.1` dela (frontend na 8080, backend na 8081).
+
+```bash
+ssh 10.60.0.105
+```
+
+Anote a hora de cada passo: a pergunta do ensaio é se o painel e as
+consultas mostram a mudança na janela certa.
+
+1. **O que o Prometheus lê.** `curl -s 127.0.0.1:8081/metrics | grep -v '^#' | grep http_`.
+   Confira: `http_requests_total{metodo="GET",rota="/",status="200"}`
+   crescendo e os `http_request_duration_seconds_bucket{le="…"}`, um por
+   faixa de tempo. O histograma não guarda cada duração: conta quantas
+   caíram abaixo de cada `le`, e é daí que sai o percentil.
+
+2. **Alvos coletados.** Em `http://lab-observabilidade:9090/targets`, os três
+   alvos (`frontend`, `backend`, `prometheus`) estão `UP`, com os rótulos
+   `servico` e `ambiente="lab"`.
+
+3. **Linha de base.** No painel, depois de uns 2 minutos: ~5 req/s nos
+   dois serviços, razão de erros 0, p95 do backend perto de 20 ms. As mesmas
+   perguntas em PromQL, em *Graph* no Prometheus:
+
+   ```promql
+   sum by (servico, status) (rate(http_requests_total{rota="/"}[1m]))
+   ```
+
+   ```promql
+   sum by (servico) (rate(http_requests_total{rota="/", status=~"5.."}[1m]))
+     / sum by (servico) (rate(http_requests_total{rota="/"}[1m]))
+   ```
+
+   ```promql
+   histogram_quantile(0.95, sum by (servico, le) (rate(http_request_duration_seconds_bucket{rota="/"}[1m])))
+   ```
+
+   A razão de erros dá 0, e não vazio, porque as apps criam as séries de
+   500 e 502 zeradas ao subir: sem isso, antes da primeira falha não haveria
+   numerador, e a divisão não devolveria nada.
+
+   `rate(…[1m])` é a variação por segundo do contador no último minuto; com
+   coleta a cada 15 s, são 4 amostras. O painel usa `$__rate_interval`, que
+   o Grafana ajusta ao zoom.
+
+4. **Latência.** `curl -s -X POST '127.0.0.1:8081/falha?latencia_ms=500'`.
+   Confira: o painel *Falha injetada* mostra 0,5 s, e o p95 do backend e o
+   do frontend sobem para **~0,74 s**, não 0,5 s. As durações reais ficam
+   em 505–520 ms, e o histograma só sabe que caíram na faixa de 0,5 a
+   0,75 s (os `le` padrão do `prometheus_client`). O `histogram_quantile`
+   supõe as amostras espalhadas por igual dentro da faixa e interpola:
+   0,5 + 0,95 × 0,25 = 0,7375. A precisão do percentil é a dos limites das
+   faixas; para medir perto de um valor, ponha um limite perto dele. A taxa
+   continua em ~5 req/s: o gerador não espera a resposta, então o que muda
+   é a duração, não o volume. Quanto tempo o p95 leva para chegar lá, e
+   por quê?
+
+5. **Erros.** `curl -s -X POST '127.0.0.1:8081/falha?latencia_ms=0&erro=0.3'`.
+   Confira: razão de erros perto de 30% nos dois serviços: o backend
+   responde 500 e o frontend repassa como 502. Na taxa por status, aparecem
+   as séries `500` (backend) e `502` (frontend).
+
+6. **Timeout.** `curl -s -X POST '127.0.0.1:8081/falha?latencia_ms=3000&erro=0'`.
+   Confira: o frontend desiste em 2 s e responde 502 a tudo (razão de erros
+   1); no painel da chamada frontend → backend aparece o resultado
+   `sem_resposta`, e as linhas `ok` somem (sem amostra na janela, o
+   percentil é `NaN`). O p95 do backend vai a ~4,9 s e o do frontend a
+   ~2,4 s: a mesma interpolação do passo 4, agora nas faixas 2,5–5 s e
+   1–2,5 s. **E a razão de erros do backend fica em 0**: ele termina cada
+   requisição com 200, depois que o frontend já desistiu (no log,
+   `cliente desconectou antes da resposta`). Pela métrica do servidor, o
+   backend está saudável enquanto o usuário só recebe erro: a pergunta
+   "está falhando?" depende de quem mede.
+
+7. **Volta.** `curl -s -X POST '127.0.0.1:8081/falha?latencia_ms=0&erro=0'`.
+   Confira: tudo volta à linha de base do passo 3.
+
+8. **Sem dados não é saudável.** Na VM,
+   `cd /srv/observabilidade && sudo docker compose stop backend`. Confira:
+   o alvo `backend` vira `DOWN` em `/targets`, `up{servico="backend"}` vai
+   a 0, e o frontend passa a 100% de 502. Em cerca de um minuto (a janela do
+   `rate`), os painéis do backend ficam **vazios**, não em zero: um alerta sobre a razão de erros do backend não
+   dispararia, porque não há série para avaliar. É a distinção que a 1.3
+   precisa tratar. No painel da chamada, `sem_resposta` cai para ~5 ms:
+   conexão recusada é instantânea, timeout leva 2 s, e o mesmo rótulo cobre
+   os dois; só a duração os separa. `sudo docker compose start backend`
+   traz de volta.
+
+Os logs JSON de cada requisição já saem no stdout
+(`sudo docker compose logs -f frontend`): é o que a 1.2 vai levar ao Loki.
+
+## Destruir
+
+```bash
+cd experimentos/observabilidade/terraform
+terraform destroy
+ssh-keygen -R 10.60.0.105   # a VM recriada volta no mesmo IP, com host key nova
+```
+
+O `destroy` apaga a VM e os discos, com o histórico do Prometheus e o
+banco do Grafana: nada aqui precisa de backup, a configuração inteira está
+no Git e a senha no vault. O nó some da tailnet sozinho (efêmero) em alguns
+minutos. Se a 1.2 vem em seguida, pode manter a VM: o playbook é
+reaplicável.
+
+## O que olhar no teste
+
+- CPU, RAM e disco da VM com a stack parada no tempo
+  (`sudo docker stats --no-stream`, `sudo du -sh /var/lib/docker/volumes/*`):
+  o plano pede medir antes de fixar retenção e tamanho na produção.
+- Quanto tempo cada mudança leva para aparecer no p95 e na razão de erros,
+  e o que muda trocando `[1m]` por `[5m]` nas consultas.
+- O que o painel não responde: *por que* o backend ficou lento. Essa é a
+  pergunta dos logs, na 1.2.

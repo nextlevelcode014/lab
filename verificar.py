@@ -25,6 +25,7 @@ CONSUMIDORES_PROXMOX = {
     EXPERIMENTOS / "audiobookshelf",
     EXPERIMENTOS / "coolify",
     EXPERIMENTOS / "docker-mailserver",
+    EXPERIMENTOS / "observabilidade",
 }
 DNS = EXPERIMENTOS / "lxc-dns"
 EXEMPLO_CI = EXPERIMENTOS / "coolify-hetzner/exemplo-ci"
@@ -220,6 +221,22 @@ def verificar(copia, caminhos, args, temporario, ambiente):
                      str(script.relative_to(pasta))],
                     pasta, ambiente,
                 )
+
+        # Arquivos que o playbook copia para a VM: um erro de sintaxe só
+        # apareceria lá, no build da imagem ou na partida do serviço.
+        arquivos = pasta / "ansible/files"
+        for script in sorted(arquivos.rglob("*.py")):
+            executar(
+                [sys.executable, "-c", "import ast,sys; ast.parse(open(sys.argv[1], 'rb').read())",
+                 str(script.relative_to(pasta))],
+                pasta, ambiente,
+            )
+        for dado in sorted(arquivos.rglob("*.json")):
+            executar(
+                [sys.executable, "-c", "import json,sys; json.load(open(sys.argv[1], 'rb'))",
+                 str(dado.relative_to(pasta))],
+                pasta, ambiente,
+            )
 
     if inicio_aws and (copia / INICIO_AWS).is_file():
         executar(["bash", "-n", str(INICIO_AWS)], copia, ambiente)

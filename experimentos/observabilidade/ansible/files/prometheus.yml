@@ -1,0 +1,19 @@
+# Quem coletar e com que rótulos. O `servico` e o `ambiente` vêm daqui, não
+# das apps: é o alvo que diz quem ele é, e a mesma regra vale quando a
+# coleta for para o infra (plano de observabilidade, "labels estáveis").
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: apps
+    static_configs:
+      - targets: ["frontend:8080"]
+        labels: { servico: frontend, ambiente: lab }
+      - targets: ["backend:8080"]
+        labels: { servico: backend, ambiente: lab }
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+        labels: { servico: prometheus, ambiente: lab }

@@ -11,3 +11,7 @@ vault_borg_passphrase: "..."
 # PAT clássico do GitHub, só `read:packages`: o pull da imagem privada do
 # coolify-teste-app no GHCR (README do experimento, seção CI/CD).
 vault_ghcr_pat: "ghp_..."
+
+# Admin do Grafana do experimento observabilidade, 12 caracteres ou mais
+# (README do experimento). Só existe no lab: não é a senha de nada real.
+vault_observabilidade_grafana_senha: "..."
