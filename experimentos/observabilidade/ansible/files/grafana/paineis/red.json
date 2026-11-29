@@ -14,7 +14,7 @@
     "to": "now"
   },
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "panels": [
     {
       "id": 1,
@@ -454,7 +454,7 @@
       "id": 9,
       "type": "logs",
       "title": "Erros e falhas injetadas",
-      "description": "Linhas com nivel erro ou aviso (o aviso é a injeção em /falha). Abra uma linha para ver a requisicao e procurá-la no outro serviço.",
+      "description": "Linhas com nivel erro ou aviso. A injeção em /falha (aviso) mora em ambiente=\"gabarito\", fora do alcance do MCP, e aparece aqui. Abra uma linha para ver a requisicao e procurá-la no outro serviço.",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -473,7 +473,7 @@
           },
           "refId": "A",
           "queryType": "range",
-          "expr": "{ambiente=\"lab\", servico=~\"frontend|backend\"} | json | nivel=~\"erro|aviso\""
+          "expr": "{ambiente=~\"lab|gabarito\", servico=~\"frontend|backend\"} | json | nivel=~\"erro|aviso\""
         }
       ],
       "options": {

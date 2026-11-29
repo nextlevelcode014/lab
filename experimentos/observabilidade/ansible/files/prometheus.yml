@@ -12,6 +12,14 @@ scrape_configs:
         labels: { servico: frontend, ambiente: lab }
       - targets: ["backend:8080"]
         labels: { servico: backend, ambiente: lab }
+    # Gabarito do ensaio (etapa 2.2): a falha injetada vai para
+    # ambiente="gabarito", fora do filtro do MCP. O painel humano não filtra
+    # por ambiente e continua mostrando.
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: lab_injecao_.*
+        target_label: ambiente
+        replacement: gabarito
 
   # Fora do job apps de propósito: a regra "Alvo sem coleta" olha
   # up{job="apps"}, e o receptor não é um serviço do ensaio.

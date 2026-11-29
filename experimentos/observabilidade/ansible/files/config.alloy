@@ -28,7 +28,37 @@ loki.source.journal "containers" {
   max_age        = "12h"
   labels         = { ambiente = "lab" }
   relabel_rules  = loki.relabel.journal.rules
-  forward_to     = [loki.relabel.rotulos.receiver]
+  forward_to     = [loki.process.conteudo.receiver]
+}
+
+// O que pode chegar ao Loki, e dali ao agente pelo MCP (etapa 2.2).
+loki.process "conteudo" {
+  forward_to = [loki.relabel.rotulos.receiver]
+
+  // Gabarito do ensaio: a injeção de falha e a linha dela vão para
+  // ambiente="gabarito". O MCP só lê ambiente="lab", então o agente não
+  // acha a resposta pronta; o painel humano e o README continuam vendo.
+  stage.match {
+    selector = `{servico="backend"} |~ "falha injetada|\"rota\": \"/falha\""`
+
+    stage.static_labels {
+      values = { ambiente = "gabarito" }
+    }
+  }
+
+  // Segredos que vazam em log de acesso: o valor sai, o nome fica, para a
+  // linha ainda dizer que havia um token ali. Só os grupos de captura são
+  // trocados. A linha original continua no journal da VM: isto protege o
+  // Loki e o modelo, não o disco.
+  stage.replace {
+    expression = `(?i)authorization:\s*bearer\s+([^\s"&]+)`
+    replace    = "<removido>"
+  }
+
+  stage.replace {
+    expression = `(?i)(?:token|senha|password|passwd|secret|api[_-]?key)=([^&\s"]+)`
+    replace    = "<removido>"
+  }
 }
 
 // O loki.source.journal põe sozinho job="loki.source.journal.containers",

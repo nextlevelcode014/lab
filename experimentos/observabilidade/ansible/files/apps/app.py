@@ -75,6 +75,11 @@ ALERTAS = Counter(
 )
 # O corpo do webhook é pequeno; acima disto, recusa em vez de ler.
 CORPO_MAXIMO = 1024 * 1024
+# O frontend é a porta de entrada: registra, como um log de acesso, o que
+# quem chama controla (User-Agent e query string). É por aí que um texto de
+# fora chega ao log, e do log ao agente (etapa 2.2). Cortado, para uma linha
+# não virar um arquivo.
+CAMPO_EXTERNO_MAXIMO = 200
 
 falha = {"latencia_ms": 0, "erro": 0.0}
 falha_trava = threading.Lock()
@@ -152,6 +157,12 @@ class Handler(BaseHTTPRequestHandler):
             msg = "cliente desconectou antes da resposta"
         REQUISICOES.labels(rota, metodo, str(status)).inc()
         DURACAO.labels(rota, metodo).observe(duracao)
+        externos = {}
+        if PAPEL == "frontend":
+            externos = {
+                "agente": self.headers.get("User-Agent", "")[:CAMPO_EXTERNO_MAXIMO],
+                "consulta": url.query[:CAMPO_EXTERNO_MAXIMO],
+            }
         log(
             "erro" if status >= 500 else "info",
             msg,
@@ -159,6 +170,7 @@ class Handler(BaseHTTPRequestHandler):
             metodo=metodo,
             status=status,
             duracao_ms=round(duracao * 1000, 1),
+            **externos,
         )
 
     def rotear(self, metodo, rota, query):

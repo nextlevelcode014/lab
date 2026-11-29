@@ -119,6 +119,9 @@ services:
     image: grafana/grafana:13.3.2
     env_file: grafana.env
     environment:
+      # O endereço pelo qual se abre o Grafana: é o que entra nos links que
+      # ele gera (avisos de alerta, Explore pelo MCP). Sem isto, localhost.
+      GF_SERVER_ROOT_URL: http://lab-observabilidade:3000/
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_AUTH_ANONYMOUS_ENABLED: "false"
       # Nada sai da VM sem pedido: sem estatística de uso, sem checar

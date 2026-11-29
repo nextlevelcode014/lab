@@ -244,6 +244,12 @@ def verificar(copia, caminhos, args, temporario, ambiente):
         cliente = pasta / CLIENTE
         for script in sorted(cliente.glob("*.sh")):
             executar(["bash", "-n", str(script.relative_to(pasta))], pasta, ambiente)
+        for script in sorted(cliente.glob("*.py")):
+            executar(
+                [sys.executable, "-c", "import ast,sys; ast.parse(open(sys.argv[1], 'rb').read())",
+                 str(script.relative_to(pasta))],
+                pasta, ambiente,
+            )
         for dado in sorted(cliente.glob("*.json")):
             executar(
                 [sys.executable, "-c", "import json,sys; json.load(open(sys.argv[1], 'rb'))",
