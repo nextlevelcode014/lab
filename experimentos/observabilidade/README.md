@@ -5,7 +5,9 @@ investigar à mão, com dados fictícios, antes de levar qualquer coleta à
 produção. Este experimento cobre a etapa inteira: **1.1** (métricas com
 Prometheus e painéis no Grafana), **1.2** (logs com Alloy e Loki, na mesma
 janela das métricas) e **1.3** (regras de alerta no Grafana, com disparo,
-recuperação e o que acontece quando faltam dados).
+recuperação e o que acontece quando faltam dados). Da etapa 2, a **2.1**: a
+mesma investigação feita por um agente, às cegas, pelo servidor MCP do
+Grafana.
 
 Roda numa **VM** (905, `lab-observabilidade`, `10.60.0.105`): Docker em LXC
 precisa de `keyctl`, que só o `root@pam` liga (AGENTS.md da raiz).
@@ -20,6 +22,7 @@ precisa de `keyctl`, que só o `root@pam` liga (AGENTS.md da raiz).
 | `loki` | guarda os logs, monolítico e em disco local; retenção de 7 dias |
 | `alloy` | lê o journal da VM e manda ao Loki as linhas dos containers do compose |
 | `grafana` | fontes de dados e painel declarados em arquivo (`ansible/files/grafana/`) |
+| `mcp` | [servidor MCP do Grafana](https://github.com/grafana/mcp-grafana), só leitura, na porta 8000 da tailnet, com token |
 
 Os logs vão do container ao **journal** da VM (driver `journald` do
 Docker) e de lá ao Loki, pelo Alloy. Ele lê o journal em modo somente
@@ -81,7 +84,14 @@ mudam o que mudou. Confira:
 - `http://lab-observabilidade:3000` abre o login do Grafana (usuário
   `admin`, senha do vault), com o painel *Lab → Lab: taxa, erros, latência e logs*;
 - `http://lab-observabilidade:9090` abre o Prometheus, com os cinco alvos `UP`;
-- na VM, `curl -s 127.0.0.1:3100/ready` responde `ready`.
+- na VM, `curl -s 127.0.0.1:3100/ready` responde `ready`;
+- na VM, `curl -s 127.0.0.1:8001/healthz` responde `ok` (o MCP).
+
+O MCP está no perfil `investigacao` do compose: o playbook só o sobe
+depois de criar a conta de serviço dele no Grafana. Comandos do compose
+que o citam pelo nome (`logs mcp`, `restart mcp`) funcionam sem
+`--profile`; `up`, `down` e `ps` sem nome precisam de
+`--profile investigacao` para incluí-lo.
 
 O nome curto, com o `http://` digitado: o `ts.net` está na lista de HSTS
 dos navegadores, e a stack só fala HTTP.
@@ -336,6 +346,96 @@ ou no Loki: `{servico="receptor"} | json | msg="alerta recebido"`.
 mão: a janela pelas métricas, o que aconteceu pelos logs da mesma janela
 (passos 4–6 e 10–11). Um alerta dispara e se recupera, e a falta de dados
 chega como um estado distinto de um serviço saudável (passos 16, 18 e 19).
+
+## Investigar pelo MCP (2.1)
+
+Um agente faz o mesmo que os passos 4–11, sem saber o que foi injetado: um
+`claude -p` que só tem as ferramentas do MCP recebe uma janela de tempo e
+devolve um relatório. Os arquivos estão em `investigacao/`: o prompt fixo
+(`prompt.md`), a config MCP (`mcp.json`) e o script (`investigar.sh`).
+
+O que impede o agente de mudar o ambiente não é o prompt:
+
+| Camada | Onde | O que garante |
+|---|---|---|
+| Conta de serviço `mcp-leitura`, papel *Viewer* | criada e conferida pelo playbook, pela API do Grafana | o Grafana recusa escrita dessa identidade, venha de onde vier |
+| `--disable-write`, `--enabled-tools` | `compose.yml` | o MCP nem oferece ferramenta de escrita, administração, API genérica ou renderização |
+| `--*-enforced-matchers=ambiente="lab"` | `compose.yml` | toda consulta ganha o filtro; uma consulta só estreita, nunca amplia |
+| guardrails do Loki e do Prometheus | `compose.yml` | consulta larga demais é recusada com uma explicação |
+| token de quem chama | `segredos/mcp-token` na VM | sem ele, o MCP responde `401` |
+| `--tools ""`, `--strict-mcp-config` | `investigar.sh` | o agente não tem shell, arquivo nem web: só o MCP |
+
+Os tokens nascem na VM, no playbook, e não passam pelo Git nem pelo vault.
+O do Grafana fica em `segredos/grafana-token` (só o container do MCP lê);
+o de quem chama, em `segredos/mcp-token`, e o `investigar.sh` o busca por
+SSH na hora de rodar.
+
+20. **O MCP pede token.** Na VM:
+
+    ```bash
+    curl -s -o /dev/null -w '%{http_code}\n' -X POST 127.0.0.1:8000/mcp
+    ```
+
+    Confira: `401`. E `sudo docker compose logs mcp | grep -i warn` não
+    avisa de nenhum desvio do filtro (API, renderização, assistente
+    ligados).
+
+21. **A identidade só lê.** Na VM, com o token da conta de serviço:
+
+    ```bash
+    T=$(sudo cat /srv/observabilidade/segredos/grafana-token)
+    curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $T" 127.0.0.1:3000/api/datasources/uid/loki
+    curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $T" -H 'Content-Type: application/json' \
+      -X POST 127.0.0.1:3000/api/dashboards/db -d '{"dashboard":{"title":"escrita indevida"}}'
+    curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $T" -H 'Content-Type: application/json' \
+      -X POST 127.0.0.1:3000/api/folders -d '{"title":"escrita indevida"}'
+    unset T
+    ```
+
+    Confira: `200` na leitura e `403` nas duas escritas. É o critério do
+    plano: a identidade que o agente usa é impedida de escrever pela API,
+    não só pelo MCP.
+
+22. **Investigação às cegas.** Alguém injeta uma falha conhecida (passos
+    4–6) sem contar qual, e anota o início e o fim em UTC. Da estação,
+    dentro da tailnet, com uma folga de alguns minutos antes e depois:
+
+    ```bash
+    cd experimentos/observabilidade/investigacao
+    ./investigar.sh 2026-11-29T12:00:00Z 2026-11-29T12:20:00Z
+    ```
+
+    Cada execução usa a conta da Anthropic de quem roda e manda ao modelo
+    o que o MCP devolver: neste lab, só dados sintéticos. Confira no
+    `relatorio.md`: o serviço, o impacto com horários, as consultas, a
+    hipótese e as lacunas, e se batem com a falha injetada. O
+    `chamadas.txt` lista cada ferramenta chamada, com os argumentos.
+
+    Neste lab, o agente encontra o gabarito: a métrica
+    `lab_injecao_latencia_seconds` e a linha `falha injetada` do backend
+    dizem o que foi feito e quando. Num incidente real não há esse
+    atalho. Para medir a investigação, e não a leitura do gabarito, a 2.2
+    tira os dois do alcance do MCP. A ferramenta `query_loki_patterns`
+    responde `404`: o *pattern ingester* do Loki está desligado, e o agente
+    segue sem ela.
+
+23. **O registro do lado do servidor.** No Loki:
+
+    ```logql
+    {servico="mcp"} |= `Tool call`
+    ```
+
+    Confira: uma linha por chamada, com `grafana_user=sa-<n>-mcp-leitura` e
+    o resultado, sem os argumentos. O mesmo número de chamadas do
+    `chamadas.txt`. É o que fica do lado do ambiente, mesmo que a estação
+    perca a transcrição.
+
+**Critério de saída da etapa 2** (do plano): dado o mesmo intervalo do
+ensaio manual, o agente localiza o erro e devolve serviço, impacto,
+consultas, hipótese e lacunas (passo 22), e a identidade dele não escreve
+pela API (passo 21). O teste com linha de log envenenada, o filtro de
+segredo na coleta e a prova de que o filtro `ambiente="lab"` barra o resto
+entram na 2.2.
 
 ## Destruir
 

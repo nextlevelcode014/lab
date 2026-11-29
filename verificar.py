@@ -32,6 +32,9 @@ EXEMPLO_CI = EXPERIMENTOS / "coolify-hetzner/exemplo-ci"
 INICIO_AWS = Path("bootstrap/aws.sh")
 WORKFLOWS = Path(".forgejo/workflows")
 DIRETORIOS_TERRAFORM = {"terraform", "terraform-backup", "bootstrap", "consumidor"}
+# Arquivos que rodam na estação, fora do Terraform e do Ansible (o
+# investigador da observabilidade).
+CLIENTE = "investigacao"
 
 
 def git(*args):
@@ -152,7 +155,7 @@ def selecionar(copia, caminhos, perfil):
         elif caminho.is_relative_to(DNS / "scripts") or caminho.is_relative_to(DNS / "legado"):
             experimentos.add(DNS)
         elif caminho.is_relative_to(EXPERIMENTOS) and len(caminho.parts) > 3:
-            if caminho.is_relative_to(ROADMAP) or caminho.parts[2] not in DIRETORIOS_TERRAFORM | {"ansible"}:
+            if caminho.is_relative_to(ROADMAP) or caminho.parts[2] not in DIRETORIOS_TERRAFORM | {"ansible", CLIENTE}:
                 raise ValueError(f"Caminho sem regra de seleção: {caminho}")
             experimentos.add(Path(*caminho.parts[:2]))
         else:
@@ -232,6 +235,16 @@ def verificar(copia, caminhos, args, temporario, ambiente):
                 pasta, ambiente,
             )
         for dado in sorted(arquivos.rglob("*.json")):
+            executar(
+                [sys.executable, "-c", "import json,sys; json.load(open(sys.argv[1], 'rb'))",
+                 str(dado.relative_to(pasta))],
+                pasta, ambiente,
+            )
+
+        cliente = pasta / CLIENTE
+        for script in sorted(cliente.glob("*.sh")):
+            executar(["bash", "-n", str(script.relative_to(pasta))], pasta, ambiente)
+        for dado in sorted(cliente.glob("*.json")):
             executar(
                 [sys.executable, "-c", "import json,sys; json.load(open(sys.argv[1], 'rb'))",
                  str(dado.relative_to(pasta))],

@@ -20,6 +20,12 @@ scrape_configs:
       - targets: ["receptor:8080"]
         labels: { servico: receptor, ambiente: lab }
 
+  # O servidor MCP: chamadas por ferramenta e decisões dos guardrails.
+  - job_name: mcp
+    static_configs:
+      - targets: ["mcp:8001"]
+        labels: { servico: mcp, ambiente: lab }
+
   - job_name: prometheus
     static_configs:
       - targets: ["localhost:9090"]

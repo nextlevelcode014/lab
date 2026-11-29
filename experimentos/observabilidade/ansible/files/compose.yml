@@ -1,8 +1,8 @@
-# Stack do ensaio de observabilidade (etapa 1 do plano do infra).
+# Stack do ensaio de observabilidade (etapas 1 e 2 do plano do infra).
 # As apps, o Loki e o Alloy só respondem dentro da VM (127.0.0.1): é por ali
 # que o README injeta falha e consulta. Prometheus e Grafana ficam na tailnet.
 # O .env deste diretório só tem o que o compose interpola (JOURNAL_GID); a
-# senha do Grafana mora no grafana.env.
+# senha do Grafana mora no grafana.env, e os tokens do MCP em segredos/.
 
 # Todo container escreve no journal do host, com o nome do serviço do
 # compose num campo próprio (COM_DOCKER_COMPOSE_SERVICE). É de lá que o
@@ -136,6 +136,67 @@ services:
     depends_on:
       - prometheus
       - loki
+    logging: *logging
+    restart: unless-stopped
+
+  # Servidor MCP do Grafana (etapa 2): é por ele que o agente consulta. No
+  # perfil `investigacao` porque depende do token que o Ansible só cria com
+  # o Grafana no ar; o playbook sobe primeiro o resto, depois este.
+  #
+  # O que impede, independente do modelo: conta Viewer no Grafana, sem
+  # ferramenta de escrita (--disable-write), só as categorias de consulta,
+  # e toda consulta presa a ambiente="lab". O filtro só vale com a API
+  # genérica, a renderização e os snapshots desligados: os três leem os
+  # dados por fora dele.
+  mcp:
+    image: grafana/mcp-grafana:2.4.0
+    profiles: [investigacao]
+    entrypoint: ["/app/mcp-grafana"]
+    command:
+      - --transport=streamable-http
+      - --address=0.0.0.0:8000
+      # Nomes pelos quais se chega aqui; outro Host leva 403 (proteção
+      # contra DNS rebinding).
+      - --allowed-hosts=lab-observabilidade:8000,localhost:8000,127.0.0.1:8000
+      - --enabled-tools=search,datasource,prometheus,loki,alerting,dashboard,navigation
+      - --disable-write
+      - --disable-api
+      - --disable-rendering
+      - --disable-snapshot
+      - --loki-enforced-matchers=ambiente="lab"
+      - --prometheus-enforced-matchers=ambiente="lab"
+      # Recusa consulta cara com uma explicação que o modelo pode seguir.
+      - --loki-guardrail-mode=enforce
+      - --loki-guardrail-max-range=6h
+      - --prometheus-guardrail-mode=enforce
+      - --prometheus-guardrail-max-range=24h
+      - --grafana-timeout=20s
+      # Uma linha por chamada de ferramenta, com a identidade usada e sem
+      # os argumentos: o registro do que o agente fez.
+      - --log-tool-calls
+      # Saúde e métricas noutra porta, fora do token de quem chama e da
+      # checagem de Host: é por ela que o playbook espera e o Prometheus coleta.
+      - --metrics
+      - --metrics-address=0.0.0.0:8001
+      - --healthz-address=0.0.0.0:8001
+      - --usage-stats=disabled
+    environment:
+      GRAFANA_URL: http://grafana:3000
+      # Uma organização só, a padrão; sem isto o MCP avisa a cada partida.
+      GRAFANA_ORG_ID: "1"
+      # Relido a cada requisição: token novo vale sem reiniciar.
+      GRAFANA_SERVICE_ACCOUNT_TOKEN_FILE: /run/segredos/grafana-token
+    # MCP_GRAFANA_SERVER_TOKEN: o token que quem chama manda em
+    # Authorization. Sem ele, o MCP aberto na tailnet responderia a qualquer
+    # dispositivo que chegue à porta.
+    env_file: segredos/mcp.env
+    volumes:
+      - ./segredos/grafana-token:/run/segredos/grafana-token:ro
+    ports:
+      - "8000:8000"
+      - "127.0.0.1:8001:8001"
+    depends_on:
+      - grafana
     logging: *logging
     restart: unless-stopped
 

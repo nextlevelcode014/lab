@@ -1,6 +1,7 @@
 ---
-# Ensaio de observabilidade (etapas 1.1 e 1.2 do plano do infra): duas apps
-# HTTP, um gerador de carga, Prometheus, Loki, Alloy e Grafana num compose. Tailscale com
+# Ensaio de observabilidade (etapas 1 e 2 do plano do infra): duas apps
+# HTTP, um gerador de carga, Prometheus, Loki, Alloy, Grafana e o servidor
+# MCP do Grafana num compose. Tailscale com
 # tag:lab (auth key efêmera, do vault do lab), Docker dos pacotes do Ubuntu.
 # O Ansible chega à VM saltando pelo Proxmox (ansible.cfg); o Grafana e o
 # Prometheus, pela tailnet. O começo (vault, SSH, cloud-init, DNS, Tailscale)
@@ -190,6 +191,45 @@
       register: obs_env
       no_log: true
 
+    # Os tokens do MCP nascem na VM e não saem dela pelo Git nem pelo vault:
+    # quem roda o investigador busca o de chamada por SSH (README).
+    - name: Criar o diretório dos segredos da investigação
+      ansible.builtin.file:
+        path: "{{ obs_dir }}/segredos"
+        state: directory
+        mode: "0700"
+
+    - name: Gerar o token de quem chama o MCP
+      ansible.builtin.shell: umask 077 && openssl rand -hex 32 > mcp-token
+      args:
+        chdir: "{{ obs_dir }}/segredos"
+        creates: "{{ obs_dir }}/segredos/mcp-token"
+
+    - name: Ler o token de quem chama o MCP
+      ansible.builtin.slurp:
+        src: "{{ obs_dir }}/segredos/mcp-token"
+      register: obs_mcp_token
+      no_log: true
+
+    - name: Gravar o token de quem chama no ambiente do MCP
+      ansible.builtin.copy:
+        dest: "{{ obs_dir }}/segredos/mcp.env"
+        mode: "0600"
+        content: |
+          MCP_GRAFANA_SERVER_TOKEN={{ obs_mcp_token.content | b64decode | trim }}
+      no_log: true
+
+    # Só um arquivo vazio, para o bind mount ter o que montar: sem ele, o
+    # Docker criaria um diretório no lugar. O token de verdade vem depois,
+    # com o Grafana no ar.
+    - name: Reservar o arquivo do token do Grafana
+      ansible.builtin.copy:
+        dest: "{{ obs_dir }}/segredos/grafana-token"
+        content: ""
+        owner: "1000"
+        mode: "0400"
+        force: false
+
     - name: Subir a stack
       community.docker.docker_compose_v2:
         project_src: "{{ obs_dir }}"
@@ -246,9 +286,114 @@
       retries: 30
       delay: 2
 
+    # Conta de serviço do MCP: Viewer, criada e conferida pela API. É ela
+    # que limita o que o agente pode fazer no Grafana, seja qual for o prompt.
+    - name: Procurar a conta de serviço do MCP
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3000/api/serviceaccounts/search?query=mcp-leitura
+        user: admin
+        password: "{{ vault_observabilidade_grafana_senha }}"
+        force_basic_auth: true
+      register: obs_sa_busca
+      no_log: true
+
+    - name: Criar a conta de serviço do MCP como Viewer
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3000/api/serviceaccounts
+        method: POST
+        user: admin
+        password: "{{ vault_observabilidade_grafana_senha }}"
+        force_basic_auth: true
+        body_format: json
+        body: { name: mcp-leitura, role: Viewer, isDisabled: false }
+        status_code: 201
+      register: obs_sa_nova
+      when: obs_sa_busca.json.serviceAccounts | selectattr('name', 'eq', 'mcp-leitura') | list | length == 0
+      changed_when: true
+      no_log: true
+
+    - name: Guardar a conta de serviço do MCP
+      ansible.builtin.set_fact:
+        obs_sa: >-
+          {{ obs_sa_nova.json if obs_sa_nova is changed
+             else obs_sa_busca.json.serviceAccounts | selectattr('name', 'eq', 'mcp-leitura') | first }}
+
+    # Alguém pode ter subido o papel pela interface: volta a Viewer.
+    - name: Manter a conta de serviço do MCP como Viewer
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:3000/api/serviceaccounts/{{ obs_sa.id }}"
+        method: PATCH
+        user: admin
+        password: "{{ vault_observabilidade_grafana_senha }}"
+        force_basic_auth: true
+        body_format: json
+        body: { role: Viewer }
+      when: obs_sa.role != 'Viewer'
+      changed_when: true
+      no_log: true
+
+    - name: Ler o token do Grafana em uso
+      ansible.builtin.slurp:
+        src: "{{ obs_dir }}/segredos/grafana-token"
+      register: obs_grafana_token
+      no_log: true
+
+    # Token vazio, revogado ou de outra conta: gera outro. O Grafana não
+    # devolve um token depois de criado, então é testar o que está no arquivo.
+    - name: Conferir se o token do Grafana ainda vale
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3000/api/user
+        headers:
+          Authorization: "Bearer {{ obs_grafana_token.content | b64decode | trim }}"
+        status_code: [200, 401]
+      register: obs_grafana_token_teste
+      when: obs_grafana_token.content | b64decode | trim | length > 0
+      no_log: true
+
+    - name: Criar um token para a conta de serviço do MCP
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:3000/api/serviceaccounts/{{ obs_sa.id }}/tokens"
+        method: POST
+        user: admin
+        password: "{{ vault_observabilidade_grafana_senha }}"
+        force_basic_auth: true
+        body_format: json
+        body: { name: "mcp-{{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}" }
+      register: obs_grafana_token_novo
+      when: >-
+        obs_grafana_token_teste is skipped
+        or obs_grafana_token_teste.status != 200
+        or obs_grafana_token_teste.json.login != obs_sa.login
+      changed_when: true
+      no_log: true
+
+    - name: Gravar o token novo do Grafana
+      ansible.builtin.copy:
+        dest: "{{ obs_dir }}/segredos/grafana-token"
+        content: "{{ obs_grafana_token_novo.json.key }}"
+        owner: "1000"
+        mode: "0400"
+      when: obs_grafana_token_novo is changed
+      no_log: true
+
+    - name: Subir o servidor MCP
+      community.docker.docker_compose_v2:
+        project_src: "{{ obs_dir }}"
+        profiles: [investigacao]
+        pull: missing
+
+    - name: Esperar o servidor MCP responder
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8001/healthz
+      register: obs_mcp_saude
+      until: obs_mcp_saude.status == 200
+      retries: 30
+      delay: 2
+
     - name: Onde abrir
       ansible.builtin.debug:
         msg: >-
           Grafana: http://{{ inventory_hostname }}:3000 (usuário admin, senha
           do vault). Prometheus: http://{{ inventory_hostname }}:9090/targets.
-          Pela tailnet.
+          MCP: http://{{ inventory_hostname }}:8000/mcp, com o token de
+          segredos/mcp-token. Pela tailnet.
