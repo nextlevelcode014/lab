@@ -1,0 +1,115 @@
+# Regras de alerta do ensaio 1.3, avaliadas pelo próprio Grafana a cada 30 s.
+# Cada regra devolve uma instância por série (uma por `servico`): o alerta
+# do backend e o do frontend disparam e se resolvem separados.
+#
+# noDataState e execErrState estão explícitos de propósito. Sem dado e
+# consulta com erro não são "tudo bem": viram estados próprios
+# (DatasourceNoData, DatasourceError) e chegam ao receptor com esse nome,
+# e o nome da regra no rótulo rulename. Nesses avisos não há valor nem
+# série: o resumo testa $values.A antes de usá-lo, senão o template falha
+# e o Grafana manda o texto cru, com as chaves.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: lab-apps
+    folder: Lab
+    interval: 30s
+    rules:
+      - uid: lab-erros
+        title: Taxa de erros alta
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: >-
+                sum by (servico) (rate(http_requests_total{rota="/", status=~"5.."}[1m]))
+                / sum by (servico) (rate(http_requests_total{rota="/"}[1m]))
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource: { type: __expr__, uid: __expr__ }
+              conditions:
+                - evaluator: { type: gt, params: [0.05] }
+        noDataState: NoData
+        execErrState: Error
+        for: 1m
+        labels:
+          severidade: aviso
+        annotations:
+          summary: >-
+            {{ if $values.A }}{{ $labels.servico }} com {{ humanizePercentage $values.A.Value }} de respostas 5xx{{ else }}sem valor para avaliar a taxa de erros{{ end }}
+
+      - uid: lab-latencia
+        title: Latência alta
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: >-
+                histogram_quantile(0.95, sum by (servico, le)
+                (rate(http_request_duration_seconds_bucket{rota="/"}[1m])))
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource: { type: __expr__, uid: __expr__ }
+              conditions:
+                - evaluator: { type: gt, params: [0.5] }
+        noDataState: NoData
+        execErrState: Error
+        for: 1m
+        labels:
+          severidade: aviso
+        annotations:
+          summary: >-
+            {{ if $values.A }}{{ $labels.servico }} com p95 de {{ humanizeDuration $values.A.Value }}{{ else }}sem valor para avaliar a latência{{ end }}
+
+      # A regra que pega o que as outras duas não veem: quando o alvo para de
+      # responder, as séries dele somem, e uma regra sobre a série dele não
+      # tem o que avaliar. `up` é escrito pelo próprio Prometheus a cada
+      # coleta, com ou sem resposta do alvo.
+      - uid: lab-coleta
+        title: Alvo sem coleta
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: up{job="apps"}
+              instant: true
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource: { type: __expr__, uid: __expr__ }
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+        noDataState: NoData
+        execErrState: Error
+        for: 1m
+        labels:
+          severidade: critico
+        annotations:
+          summary: >-
+            {{ if $values.A }}O Prometheus não consegue coletar {{ $labels.servico }}{{ else }}sem valor para avaliar a coleta{{ end }}

@@ -2,9 +2,10 @@
 
 Etapa 1 do [plano de observabilidade do infra](https://forge.nextlevelcode.pro/nextlevelcode/infra/src/branch/main/docs/planos/observabilidade.md):
 investigar à mão, com dados fictícios, antes de levar qualquer coleta à
-produção. Este experimento cobre a **1.1** (métricas com Prometheus e
-painéis no Grafana) e a **1.2** (logs com Alloy e Loki, na mesma janela das
-métricas). A 1.3 (regra de alerta) entra aqui depois, no seu PR.
+produção. Este experimento cobre a etapa inteira: **1.1** (métricas com
+Prometheus e painéis no Grafana), **1.2** (logs com Alloy e Loki, na mesma
+janela das métricas) e **1.3** (regras de alerta no Grafana, com disparo,
+recuperação e o que acontece quando faltam dados).
 
 Roda numa **VM** (905, `lab-observabilidade`, `10.60.0.105`): Docker em LXC
 precisa de `keyctl`, que só o `root@pam` liga (AGENTS.md da raiz).
@@ -14,6 +15,7 @@ precisa de `keyctl`, que só o `root@pam` liga (AGENTS.md da raiz).
 | `backend` | responde `GET /` em 5–20 ms; `POST /falha` injeta latência e erro, em memória |
 | `frontend` | `GET /` chama o backend (timeout de 2 s) e devolve; 502 se o backend falhar |
 | `gerador` | 5 requisições por segundo no frontend, sem esperar a anterior |
+| `receptor` | recebe os avisos de alerta do Grafana e registra cada um no log |
 | `prometheus` | coleta o `/metrics` das duas apps, do Loki e do Alloy a cada 15 s; retenção de 15 dias |
 | `loki` | guarda os logs, monolítico e em disco local; retenção de 7 dias |
 | `alloy` | lê o journal da VM e manda ao Loki as linhas dos containers do compose |
@@ -168,8 +170,8 @@ consultas mostram a mudança na janela certa.
    o alvo `backend` vira `DOWN` em `/targets`, `up{servico="backend"}` vai
    a 0, e o frontend passa a 100% de 502. Em cerca de um minuto (a janela do
    `rate`), os painéis do backend ficam **vazios**, não em zero: um alerta sobre a razão de erros do backend não
-   dispararia, porque não há série para avaliar. É a distinção que a 1.3
-   precisa tratar. No painel da chamada, `sem_resposta` cai para ~5 ms:
+   dispararia, porque não há série para avaliar. É a distinção que o passo 18
+   trata. No painel da chamada, `sem_resposta` cai para ~5 ms:
    conexão recusada é instantânea, timeout leva 2 s, e o mesmo rótulo cobre
    os dois; só a duração os separa. `sudo docker compose start backend`
    traz de volta.
@@ -261,9 +263,79 @@ As consultas LogQL rodam no Grafana, em *Explore* com a fonte *Loki*. Os
     o que o Loki ocupa depois de comprimir. São os dois números que o plano
     pede antes de fixar a retenção na produção.
 
+## Testar os alertas (1.3)
+
+As regras estão em `ansible/files/grafana/provisioning/alerting/`, e o
+Grafana as avalia a cada 30 s:
+
+| Regra | Dispara quando, por 1 min | Sem dado | Consulta com erro |
+|---|---|---|---|
+| Taxa de erros alta | razão de 5xx acima de 5% | `NoData` | `Error` |
+| Latência alta | p95 acima de 0,5 s | `NoData` | `Error` |
+| Alvo sem coleta | `up{job="apps"}` abaixo de 1 | `NoData` | `Error` |
+
+Uma regra passa por *Normal* → *Pending* (a condição vale, mas ainda não
+por 1 min) → *Firing* → *Normal*. Cada instância é uma série: o alerta do
+backend e o do frontend andam separados. Os avisos vão ao `receptor`, com
+espera de 10 s para agrupar (`group_wait`). Acompanhe numa janela à parte:
+
+```bash
+cd /srv/observabilidade && sudo docker compose logs -f --no-log-prefix receptor
+```
+
+ou no Loki: `{servico="receptor"} | json | msg="alerta recebido"`.
+
+15. **Regras carregadas.** No Grafana, *Alerting → Alert rules*: as três
+    regras na pasta *Lab*, grupo `lab-apps`, todas *Normal*. Em
+    *Alerting → Contact points*, o `receptor-lab`.
+
+16. **Disparo e recuperação.** `curl -s -X POST '127.0.0.1:8081/falha?erro=0.3'`
+    e anote a hora. Confira: *Taxa de erros alta* passa a *Pending* e,
+    1 min depois, a *Firing*, para o backend e o frontend; o receptor
+    registra os dois com `status: firing`. No ensaio, *Pending* veio 40 s
+    depois da injeção (o `rate` de 1 min passar de 5%, mais a espera da
+    próxima avaliação), *Firing* 1 min depois (o `for`), e o aviso 2 s
+    depois disso. Depois `curl -s -X POST '127.0.0.1:8081/falha?erro=0'`, e
+    o receptor registra `status: resolved`, com o `fim`: no ensaio, 70 s
+    depois. Por que a recuperação não espera o minuto do `for`?
+
+17. **Quem mede.** `curl -s -X POST '127.0.0.1:8081/falha?latencia_ms=3000'`.
+    Confira: *Latência alta* dispara para os dois serviços, mas *Taxa de
+    erros alta* só para o frontend. O backend responde 200, tarde demais
+    (passo 6). Uma regra só sobre o servidor não veria o usuário recebendo
+    erro. Volte com `curl -s -X POST '127.0.0.1:8081/falha?latencia_ms=0'`.
+
+18. **Sem série não é sem dado.** `sudo docker compose stop backend`.
+    Confira: *Alvo sem coleta* dispara para o backend, e *Taxa de erros
+    alta* dispara para o frontend (100% de 502). A instância do **backend**
+    na regra de erros não vira *NoData*: a consulta ainda devolve a série
+    do frontend, então para o Grafana não faltou dado, faltou uma série.
+    Depois de algumas avaliações sem ela (no ensaio, 90 s depois do stop),
+    a instância some da regra, sem aviso nenhum, porque estava *Normal*. Se
+    estivesse disparando, chegaria um `resolved`: um falso "tudo bem". O
+    mesmo vale para a instância do backend em *Latência alta*. É a
+    armadilha do passo 8:
+    quem pega o backend fora é a regra sobre `up`, que o próprio Prometheus
+    escreve a cada coleta, com ou sem resposta do alvo.
+    `sudo docker compose start backend` e confira as resoluções.
+
+19. **Sem dado nenhum.** `sudo docker compose stop prometheus`. Agora a
+    consulta falha inteira. Confira: as três regras passam por *Pending
+    (Error)* e, depois do `for`, vão a *Error*, e o receptor recebe um
+    `DatasourceError` por regra, com o nome dela em `regra` (o rótulo
+    `rulename`) e o resumo "sem valor para avaliar…". É um alerta diferente
+    dos outros: ele não diz que o serviço vai mal, diz que não dá para
+    saber. `sudo docker compose start prometheus` e confira a resolução.
+    No ensaio, *Alvo sem coleta* voltou na primeira avaliação, e as duas
+    regras com `rate` só 90 s depois: passaram por *Pending (NoData)*,
+    porque o Prometheus recém-voltado ainda não tinha duas amostras na
+    janela de 1 min. Depois de um buraco na coleta, o "não dá para saber"
+    dura mais nas regras que dependem de janela.
+
 **Critério de saída da etapa 1.** A mesma falha se reproduz e se explica à
-mão: a janela pelas métricas, o que aconteceu pelos logs da mesma janela.
-Passos 4–6 e 10–11.
+mão: a janela pelas métricas, o que aconteceu pelos logs da mesma janela
+(passos 4–6 e 10–11). Um alerta dispara e se recupera, e a falta de dados
+chega como um estado distinto de um serviço saudável (passos 16, 18 e 19).
 
 ## Destruir
 

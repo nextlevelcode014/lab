@@ -1,8 +1,10 @@
-"""Apps de teste do ensaio de observabilidade: uma imagem, três papéis.
+"""Apps de teste do ensaio de observabilidade: uma imagem, quatro papéis.
 
 PAPEL=frontend  GET / chama o backend e devolve a resposta dele.
 PAPEL=backend   GET / responde; /falha injeta latência e erro em memória.
 PAPEL=gerador   manda requisições ao frontend a uma taxa fixa.
+PAPEL=receptor  POST /alerta recebe o webhook do Grafana e registra cada
+                alerta no log, disparado ou resolvido.
 
 frontend e backend expõem /metrics no formato do Prometheus e escrevem um
 log JSON por requisição no stdout, que o Docker manda ao journal e o Alloy
@@ -43,7 +45,7 @@ TAXA_RPS = float(os.environ.get("TAXA_RPS", "5"))
 # O rótulo `servico` não entra aqui: quem o põe é o Prometheus, pelo alvo
 # (prometheus.yml). A rota passa por uma lista fechada para um caminho
 # qualquer não virar série nova (cardinalidade).
-ROTAS = {"/", "/falha"}
+ROTAS = {"/", "/falha", "/alerta"}
 
 REQUISICOES = Counter(
     "http_requests_total",
@@ -66,6 +68,13 @@ CHAMADA = Histogram(
 # quer dizer nada.
 INJECAO_LATENCIA = None
 INJECAO_ERRO = None
+ALERTAS = Counter(
+    "lab_alertas_recebidos_total",
+    "Alertas recebidos do Grafana pelo receptor, por regra e estado.",
+    ["alertname", "status"],
+)
+# O corpo do webhook é pequeno; acima disto, recusa em vez de ler.
+CORPO_MAXIMO = 1024 * 1024
 
 falha = {"latencia_ms": 0, "erro": 0.0}
 falha_trava = threading.Lock()
@@ -159,7 +168,38 @@ class Handler(BaseHTTPRequestHandler):
             return atender_backend()
         if PAPEL == "backend" and rota == "/falha":
             return injetar_falha(metodo, query)
+        if PAPEL == "receptor" and rota == "/alerta" and metodo == "POST":
+            return self.receber_alerta()
         return 404, {"erro": "rota inexistente"}
+
+    def receber_alerta(self):
+        tamanho = int(self.headers.get("Content-Length") or 0)
+        if not 0 < tamanho <= CORPO_MAXIMO:
+            return 413, {"erro": "corpo vazio ou grande demais"}
+        try:
+            evento = json.loads(self.rfile.read(tamanho))
+        except ValueError:
+            return 400, {"erro": "corpo não é JSON"}
+        # Um aviso do Grafana agrupa alertas (group_by da política): uma
+        # linha por alerta, para a consulta no Loki não precisar desmontar.
+        for alerta in evento.get("alerts", []):
+            rotulos = alerta.get("labels", {})
+            estado = alerta.get("status", "desconhecido")
+            ALERTAS.labels(rotulos.get("alertname", ""), estado).inc()
+            log(
+                "aviso" if estado == "firing" else "info",
+                "alerta recebido",
+                status=estado,
+                alertname=rotulos.get("alertname"),
+                # Em DatasourceError e DatasourceNoData, o alertname é o
+                # estado; a regra que falhou vem em rulename.
+                regra=rotulos.get("rulename", rotulos.get("alertname")),
+                alvo=rotulos.get("servico"),
+                inicio=alerta.get("startsAt"),
+                fim=alerta.get("endsAt") if estado == "resolved" else None,
+                resumo=alerta.get("annotations", {}).get("summary"),
+            )
+        return 200, {"recebidos": len(evento.get("alerts", []))}
 
 
 def chamar_backend():
@@ -239,8 +279,8 @@ def main():
     if PAPEL == "gerador":
         gerar_carga()
         return
-    if PAPEL not in ("frontend", "backend"):
-        raise SystemExit("PAPEL deve ser frontend, backend ou gerador")
+    if PAPEL not in ("frontend", "backend", "receptor"):
+        raise SystemExit("PAPEL deve ser frontend, backend, gerador ou receptor")
     if PAPEL == "backend":
         global INJECAO_LATENCIA, INJECAO_ERRO
         INJECAO_LATENCIA = Gauge(
@@ -254,8 +294,11 @@ def main():
     # antes da primeira falha não há série de 5xx, a razão de erros sai
     # vazia em vez de 0, e "sem dados" se confunde com "saudável". Criar as
     # séries esperadas em zero é a recomendação do Prometheus.
-    for status in ("200", "500" if PAPEL == "backend" else "502"):
-        REQUISICOES.labels("/", "GET", status)
+    # O receptor não atende GET /: zerar as séries dele criaria uma razão de
+    # erros 0/0 (NaN) nos painéis.
+    if PAPEL in ("frontend", "backend"):
+        for status in ("200", "500" if PAPEL == "backend" else "502"):
+            REQUISICOES.labels("/", "GET", status)
     log("info", "servidor iniciado", papel=PAPEL, porta=PORTA)
     ThreadingHTTPServer(("0.0.0.0", PORTA), Handler).serve_forever()
 

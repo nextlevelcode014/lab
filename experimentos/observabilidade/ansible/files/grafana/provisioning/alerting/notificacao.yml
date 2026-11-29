@@ -1,0 +1,25 @@
+# Para onde os alertas vão: o receptor do compose, que registra cada um no
+# log (e dali no Loki). Sem autenticação por enquanto: o receptor não sai
+# da rede do compose, e o webhook autenticado é a etapa 3 do plano.
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: receptor-lab
+    receivers:
+      - uid: receptor-lab
+        type: webhook
+        disableResolveMessage: false
+        settings:
+          url: http://receptor:8080/alerta
+          httpMethod: POST
+
+# Tempos curtos para o ensaio caber em minutos; na produção, o
+# group_interval e o repeat_interval padrão (5m e 4h) evitam enxurrada.
+policies:
+  - orgId: 1
+    receiver: receptor-lab
+    group_by: ['alertname', 'servico']
+    group_wait: 10s
+    group_interval: 30s
+    repeat_interval: 1h

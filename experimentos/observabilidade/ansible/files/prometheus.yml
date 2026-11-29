@@ -13,6 +13,13 @@ scrape_configs:
       - targets: ["backend:8080"]
         labels: { servico: backend, ambiente: lab }
 
+  # Fora do job apps de propósito: a regra "Alvo sem coleta" olha
+  # up{job="apps"}, e o receptor não é um serviço do ensaio.
+  - job_name: receptor
+    static_configs:
+      - targets: ["receptor:8080"]
+        labels: { servico: receptor, ambiente: lab }
+
   - job_name: prometheus
     static_configs:
       - targets: ["localhost:9090"]

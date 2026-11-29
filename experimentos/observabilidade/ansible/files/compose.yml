@@ -1,4 +1,4 @@
-# Stack do ensaio de observabilidade (etapas 1.1 e 1.2 do plano do infra).
+# Stack do ensaio de observabilidade (etapa 1 do plano do infra).
 # As apps, o Loki e o Alloy só respondem dentro da VM (127.0.0.1): é por ali
 # que o README injeta falha e consulta. Prometheus e Grafana ficam na tailnet.
 # O .env deste diretório só tem o que o compose interpola (JOURNAL_GID); a
@@ -52,6 +52,13 @@ services:
       TAXA_RPS: "5"
     depends_on:
       - frontend
+
+  # Recebe os avisos do Grafana (provisioning/alerting/notificacao.yml).
+  # Só na rede do compose: quem fala com ele é o Grafana.
+  receptor:
+    <<: *app
+    environment:
+      PAPEL: receptor
 
   prometheus:
     image: prom/prometheus:v3.16.0
