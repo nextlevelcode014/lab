@@ -14,6 +14,9 @@
     - "{{ playbook_dir }}/../../../vault.yml"
   vars:
     obs_dir: /srv/observabilidade
+    # A imagem do ntfy sai do compose, para as duas não divergirem: é ela
+    # que gera os hashes de senha (mais abaixo).
+    obs_ntfy_imagem: "{{ (lookup('ansible.builtin.file', 'compose.yml') | from_yaml).services.ntfy.image }}"
 
   pre_tasks:
     - name: Exigir a auth key do Tailscale e a senha do Grafana no vault
@@ -125,6 +128,7 @@
       loop:
         - ""
         - apps
+        - investigador
         - grafana
         - grafana/paineis
 
@@ -136,6 +140,14 @@
         dest: "{{ obs_dir }}/apps/"
         mode: "0644"
       register: obs_apps
+
+    # Mesma regra para o investigador (etapa 3).
+    - name: Gravar o código do investigador
+      ansible.builtin.copy:
+        src: investigador/
+        dest: "{{ obs_dir }}/investigador/"
+        mode: "0644"
+      register: obs_investigador
 
     - name: Gravar o compose
       ansible.builtin.copy:
@@ -230,6 +242,113 @@
         mode: "0400"
         force: false
 
+    # --- Etapa 3: ntfy e investigador. Como os tokens do MCP, tudo nasce
+    # aqui, na VM, e não passa pelo Git nem pelo vault. A senha do leitor do
+    # ntfy (o responsável) se lê por SSH (README).
+    - name: Criar os diretórios dos segredos do ntfy e do investigador
+      ansible.builtin.file:
+        path: "{{ obs_dir }}/segredos/{{ item.diretorio }}"
+        state: directory
+        owner: "{{ item.dono }}"
+        mode: "{{ item.modo }}"
+      loop:
+        - { diretorio: ntfy, dono: root, modo: "0700" }
+        # O uid do usuário da imagem do investigador (Dockerfile).
+        - { diretorio: investigador, dono: "10001", modo: "0500" }
+      loop_control:
+        label: "{{ item.diretorio }}"
+
+    # Token do ntfy: `tk_` e 29 caracteres, 32 no total (formato exigido).
+    - name: Gerar os segredos da etapa 3
+      ansible.builtin.shell: "umask 077 && {{ item.comando }} > {{ item.arquivo }}"
+      args:
+        chdir: "{{ obs_dir }}/segredos"
+        creates: "{{ obs_dir }}/segredos/{{ item.arquivo }}"
+      loop:
+        - { arquivo: investigador-hmac, comando: "openssl rand -hex 32" }
+        - { arquivo: ntfy/grafana-token, comando: "printf 'tk_%s' \"$(openssl rand -hex 15 | cut -c1-29)\"" }
+        - { arquivo: ntfy/investigador-token, comando: "printf 'tk_%s' \"$(openssl rand -hex 15 | cut -c1-29)\"" }
+        - { arquivo: ntfy/leitor-senha, comando: "openssl rand -hex 16" }
+        - { arquivo: ntfy/grafana-senha, comando: "openssl rand -hex 16" }
+        - { arquivo: ntfy/investigador-senha, comando: "openssl rand -hex 16" }
+      loop_control:
+        label: "{{ item.arquivo }}"
+
+    # O ntfy só aceita bcrypt no auth-users, e nem o Python da VM nem o da
+    # estação têm bcrypt sem pacote extra: quem gera o hash é o próprio
+    # ntfy, só na primeira vez (senha e confirmação pela entrada padrão).
+    - name: Gerar o hash da senha de cada usuário do ntfy
+      ansible.builtin.shell: |
+        set -euo pipefail
+        senha=$(cat ntfy/{{ item }}-senha)
+        hash=$(printf '%s\n%s\n' "$senha" "$senha" \
+          | docker run --rm -i {{ obs_ntfy_imagem }} user hash 2>&1 \
+          | grep -oE '\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}')
+        umask 077
+        printf '%s' "$hash" > ntfy/{{ item }}-hash
+      args:
+        chdir: "{{ obs_dir }}/segredos"
+        creates: "{{ obs_dir }}/segredos/ntfy/{{ item }}-hash"
+        executable: /bin/bash
+      loop: [leitor, grafana, investigador]
+
+    - name: Ler os segredos da etapa 3
+      ansible.builtin.slurp:
+        src: "{{ obs_dir }}/segredos/{{ item }}"
+      loop:
+        - investigador-hmac
+        - mcp-token
+        - ntfy/grafana-token
+        - ntfy/investigador-token
+        - ntfy/leitor-hash
+        - ntfy/grafana-hash
+        - ntfy/investigador-hash
+      register: obs_etapa3_lidos
+      no_log: true
+
+    - name: Guardar os segredos da etapa 3
+      ansible.builtin.set_fact:
+        obs_s3: >-
+          {{ dict(obs_etapa3_lidos.results | map(attribute='item')
+             | zip(obs_etapa3_lidos.results | map(attribute='content') | map('b64decode') | map('trim'))) }}
+      no_log: true
+
+    - name: Gravar a configuração do ntfy
+      ansible.builtin.template:
+        src: ntfy-server.yml.j2
+        dest: "{{ obs_dir }}/segredos/ntfy-server.yml"
+        mode: "0600"
+      register: obs_ntfy_config
+      no_log: true
+
+    # Lidos pelo provisionamento dos alertas do Grafana como $VARIAVEL.
+    - name: Gravar os segredos dos alertas do Grafana
+      ansible.builtin.copy:
+        dest: "{{ obs_dir }}/segredos/grafana-alertas.env"
+        mode: "0600"
+        content: |
+          INVESTIGADOR_HMAC={{ obs_s3['investigador-hmac'] }}
+          NTFY_TOKEN_GRAFANA={{ obs_s3['ntfy/grafana-token'] }}
+      register: obs_grafana_alertas
+      no_log: true
+
+    # O investigador relê estes arquivos a cada uso. Reaplicar o playbook
+    # desfaz um arquivo trocado à mão: é assim que o README testa
+    # credencial errada e volta.
+    - name: Gravar os segredos do investigador
+      ansible.builtin.copy:
+        dest: "{{ obs_dir }}/segredos/investigador/{{ item.nome }}"
+        content: "{{ obs_s3[item.origem] }}"
+        owner: "10001"
+        mode: "0400"
+      loop:
+        - { nome: hmac, origem: investigador-hmac }
+        - { nome: mcp-token, origem: mcp-token }
+        - { nome: ntfy-token, origem: ntfy/investigador-token }
+      loop_control:
+        label: "{{ item.nome }}"
+      no_log: true
+
     - name: Subir a stack
       community.docker.docker_compose_v2:
         project_src: "{{ obs_dir }}"
@@ -251,6 +370,30 @@
         services: [grafana]
         state: restarted
       when: obs_grafana is changed or obs_env is changed
+
+    # Variável de ambiente só muda com o container recriado; o restart
+    # mantém a antiga.
+    - name: Recriar o Grafana com os segredos novos dos alertas
+      community.docker.docker_compose_v2:
+        project_src: "{{ obs_dir }}"
+        services: [grafana]
+        recreate: always
+      when: obs_grafana_alertas is changed
+
+    - name: Reiniciar o ntfy com a configuração nova
+      community.docker.docker_compose_v2:
+        project_src: "{{ obs_dir }}"
+        services: [ntfy]
+        state: restarted
+      when: obs_ntfy_config is changed
+
+    - name: Esperar o ntfy responder
+      ansible.builtin.uri:
+        url: http://127.0.0.1:2586/v1/health
+      register: obs_ntfy_saude
+      until: obs_ntfy_saude.status == 200 and obs_ntfy_saude.json.healthy
+      retries: 30
+      delay: 2
 
     - name: Esperar o Prometheus ficar pronto
       ansible.builtin.uri:
@@ -376,10 +519,12 @@
       when: obs_grafana_token_novo is changed
       no_log: true
 
-    - name: Subir o servidor MCP
+    # O perfil `investigacao` traz o MCP e o investigador, que depende dele.
+    - name: Subir o servidor MCP e o investigador
       community.docker.docker_compose_v2:
         project_src: "{{ obs_dir }}"
         profiles: [investigacao]
+        build: "{{ 'always' if obs_investigador is changed else 'policy' }}"
         pull: missing
 
     - name: Esperar o servidor MCP responder
@@ -390,10 +535,21 @@
       retries: 30
       delay: 2
 
+    # Nasce com zero autorizações: nenhuma investigação roda sem o
+    # responsável liberar (README, passo 29).
+    - name: Esperar o investigador responder
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8090/healthz
+      register: obs_investigador_saude
+      until: obs_investigador_saude.status == 200
+      retries: 30
+      delay: 2
+
     - name: Onde abrir
       ansible.builtin.debug:
         msg: >-
           Grafana: http://{{ inventory_hostname }}:3000 (usuário admin, senha
           do vault). Prometheus: http://{{ inventory_hostname }}:9090/targets.
           MCP: http://{{ inventory_hostname }}:8000/mcp, com o token de
-          segredos/mcp-token. Pela tailnet.
+          segredos/mcp-token. ntfy: http://{{ inventory_hostname }}:2586
+          (usuário leitor, senha em segredos/ntfy/leitor-senha). Pela tailnet.

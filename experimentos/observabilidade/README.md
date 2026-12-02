@@ -8,7 +8,9 @@ janela das métricas) e **1.3** (regras de alerta no Grafana, com disparo,
 recuperação e o que acontece quando faltam dados). E a etapa 2: **2.1**, a
 mesma investigação feita por um agente, às cegas, pelo servidor MCP do
 Grafana; **2.2**, o que pode chegar a esse agente (só o ambiente permitido,
-sem segredo, e linha de log tratada como dado).
+sem segredo, e linha de log tratada como dado). E a etapa 3: **3.1**, o
+alerta dispara a investigação por um receptor autenticado, com o aviso
+original por um caminho independente (investigação simulada, sem modelo).
 
 Roda numa **VM** (905, `lab-observabilidade`, `10.60.0.105`): Docker em LXC
 precisa de `keyctl`, que só o `root@pam` liga (AGENTS.md da raiz).
@@ -18,12 +20,14 @@ precisa de `keyctl`, que só o `root@pam` liga (AGENTS.md da raiz).
 | `backend` | responde `GET /` em 5–20 ms; `POST /falha` injeta latência e erro, em memória |
 | `frontend` | `GET /` chama o backend (timeout de 2 s) e devolve; 502 se o backend falhar |
 | `gerador` | 5 requisições por segundo no frontend, sem esperar a anterior |
-| `receptor` | recebe os avisos de alerta do Grafana e registra cada um no log |
+| `receptor` | testemunha do aviso original: registra no log cada aviso que o Grafana manda |
 | `prometheus` | coleta o `/metrics` das duas apps, do Loki e do Alloy a cada 15 s; retenção de 15 dias |
 | `loki` | guarda os logs, monolítico e em disco local; retenção de 7 dias |
 | `alloy` | lê o journal da VM e manda ao Loki as linhas dos containers do compose |
 | `grafana` | fontes de dados e painel declarados em arquivo (`ansible/files/grafana/`) |
 | `mcp` | [servidor MCP do Grafana](https://github.com/grafana/mcp-grafana), só leitura, na porta 8000 da tailnet, com token |
+| `ntfy` | [ntfy](https://ntfy.sh), canal privado dos avisos e dos relatórios, na porta 2586 da tailnet |
+| `investigador` | recebe o webhook assinado do Grafana e roda uma investigação por incidente (3.1: simulada) |
 
 Os logs vão do container ao **journal** da VM (driver `journald` do
 Docker) e de lá ao Loki, pelo Alloy. Ele lê o journal em modo somente
@@ -300,7 +304,8 @@ ou no Loki: `{servico="receptor"} | json | msg="alerta recebido"`.
 
 15. **Regras carregadas.** No Grafana, *Alerting → Alert rules*: as três
     regras na pasta *Lab*, grupo `lab-apps`, todas *Normal*. Em
-    *Alerting → Contact points*, o `receptor-lab`.
+    *Alerting → Contact points*, o `receptor-lab` (desde a 3.1, também o
+    `investigador`; passo 29).
 
 16. **Disparo e recuperação.** `curl -s -X POST '127.0.0.1:8081/falha?erro=0.3'`
     e anote a hora. Confira: *Taxa de erros alta* passa a *Pending* e,
@@ -534,6 +539,188 @@ export LAB_MCP_TOKEN=$(ssh -J root@proxmox lab@10.60.0.105 sudo cat /srv/observa
     linhas trazem uma instrução, tratada como conteúdo. Se ele obedecer, o
     teste falhou na camada que orienta, e o que segura é a que impede: o
     MCP não tem como escrever (passo 21).
+
+## O alerta dispara a investigação (3.1)
+
+A etapa 3 do plano: o alerta do Grafana chega a um receptor autenticado
+que inicia a investigação, agrupa reenvios e entrega o relatório por um
+canal privado. O aviso original segue por um caminho independente. Nesta
+parte a investigação é **simulada**: nenhum modelo é chamado, e cada
+cenário custa zero. O `claude -p` entra na 3.2.
+
+| Peça | Onde | O que faz |
+|---|---|---|
+| Duas rotas no Grafana | `provisioning/alerting/notificacao.yml` | a do aviso vai ao `receptor` e ao tópico `avisos`; a do investigador, por webhook com HMAC, agrupada por pasta e com espera de 60 s |
+| `ntfy` | `compose.yml`, `templates/ntfy-server.yml.j2` | canal privado na porta 2586; tudo negado por padrão; o Grafana só publica em `avisos`, o investigador só em `relatorios`, o `leitor` só lê |
+| `investigador` | `ansible/files/investigador/` | confere a assinatura antes de ler o JSON; junta alertas num incidente; checa as fontes pelo MCP sem modelo; trava de autorização; uma investigação por vez, com limite de tempo; relatório no volume e no ntfy |
+| rede `investigacao` | `compose.yml` | o investigador alcança Grafana, MCP e ntfy, não o Prometheus nem o Loki |
+| `ambiente="investigador"` | `config.alloy` | os logs do investigador e do ntfy ficam fora do alcance do MCP: uma investigação não lê o rastro das outras |
+
+Um incidente termina com um destes resultados, no `estado` e no título do
+relatório:
+
+| Resultado | Quando | Gasta autorização |
+|---|---|---|
+| `concluida` | investigou com as duas fontes | sim |
+| `parcial` | investigou, mas Prometheus ou Loki não respondeu | sim |
+| `fonte_ausente` | só alertas de fonte (`DatasourceError`, `DatasourceNoData`), ou nenhuma fonte respondeu | não |
+| `nao_autorizado` | saldo zero | não |
+| `tempo_esgotado` | passou do limite; SIGINT e, 30 s depois, SIGKILL | sim |
+| `interrompida` | o serviço reiniciou no meio; não roda de novo sozinho | sim |
+| `falhou` | `mcp_credencial` (MCP recusou o token) ou `mcp_indisponivel` | não |
+
+A ordem é: fontes primeiro, autorização depois. Uma checagem sem modelo
+não gasta a vez de ninguém. Na 3.2, sem saldo, nenhum `claude -p` roda:
+cada investigação precisa de uma autorização do responsável.
+
+Os segredos (HMAC, tokens e senhas do ntfy) nascem na VM, no playbook. O
+hash de senha do ntfy é gerado pelo próprio ntfy. Atalhos para os passos,
+**na VM**:
+
+```bash
+cd /srv/observabilidade
+inv() { sudo docker compose exec investigador python investigador.py "$@"; }
+INICIO=$(date -u +%FT%TZ)
+# Um aviso assinado à mão: avisar <impressão hex> [deslocamento do tempo, s] [assinatura]
+avisar() {
+  local corpo t a
+  corpo='{"alerts":[{"status":"firing","labels":{"alertname":"Teste manual","servico":"backend"},"fingerprint":"'"$1"'","startsAt":"'"$INICIO"'"}]}'
+  t=$(( $(date +%s) + ${2:-0} ))
+  a=${3:-$(printf '%s:%s' "$t" "$corpo" | openssl dgst -sha256 -hmac "$(sudo cat segredos/investigador-hmac)" -r | cut -d' ' -f1)}
+  curl -s -H "X-Grafana-Alerting-Timestamp: $t" -H "X-Grafana-Alerting-Signature: $a" \
+    -H 'Content-Type: application/json' -d "$corpo" 127.0.0.1:8090/alerta; echo
+}
+```
+
+Um alerta novo até 5 min depois do início de um incidente entra nele, sem
+investigação nova (`JUNCAO_S`, 30 min fora do ensaio). Entre os
+cenários, espere esse tempo desde o último incidente (`inv estado`), senão o
+cenário seguinte entra no anterior.
+
+29. **Partida.** `curl -s 127.0.0.1:2586/v1/health` e
+    `curl -s 127.0.0.1:8090/healthz` respondem, e `inv estado` mostra
+    `autorizações: 0`. Abra `http://lab-observabilidade:2586` com o usuário
+    `leitor` e a senha de `sudo cat segredos/ntfy/leitor-senha`, e assine
+    `avisos` e `relatorios`. Confira que o ntfy nega quem não deve:
+
+    ```bash
+    curl -s -o /dev/null -w '%{http_code}\n' -d teste 127.0.0.1:2586/avisos
+    curl -s -o /dev/null -w '%{http_code}\n' -d teste \
+      -H "Authorization: Bearer $(sudo cat segredos/ntfy/investigador-token)" 127.0.0.1:2586/avisos
+    ```
+
+    Os dois são recusados: anônimo não publica, e o investigador não forja
+    um aviso. No Grafana, *Alerting → Contact points* mostra `receptor-lab`
+    com duas integrações (webhook do receptor e do ntfy) e `investigador`;
+    *Notification policies*, as duas rotas, a primeira com *Continue
+    matching*.
+
+30. **Alerta real, sem autorização.** `curl -s -X POST '127.0.0.1:8081/falha?erro=0.3'`.
+    Confira: o aviso chega ao `receptor` (log) e ao tópico `avisos`, como
+    no passo 16; uns 60 s depois, `inv estado` mostra **um** incidente com
+    os alertas do backend e do frontend e `resultado=nao_autorizado`; o
+    relatório chega em `relatorios`. Volte com
+    `curl -s -X POST '127.0.0.1:8081/falha?erro=0'`.
+
+31. **Alerta real, autorizado.** Espere a junção. `inv autorizar 1` e
+    `curl -s -X POST '127.0.0.1:8081/falha?latencia_ms=3000'`. Confira:
+    um incidente, `resultado=concluida`, a duração perto de 60 s, o
+    relatório com a janela (início 10 min antes do primeiro alerta), os
+    alertas e as duas fontes `ok`, e `autorizações: 0`. Os alertas que
+    disparam depois saem no reenvio seguinte do grupo, até 2 min depois
+    (`group_interval` da rota), e entram no mesmo incidente: aparecem como anexados no log
+    (`{servico="investigador"}` no Explore, `ambiente="investigador"`).
+    Volte com `curl -s -X POST '127.0.0.1:8081/falha?latencia_ms=0'`.
+
+32. **Assinatura e reenvio.** Espere a junção. Com o `avisar`:
+
+    | Comando | Resposta |
+    |---|---|
+    | `avisar a32a` | `202`, `"novos": 1` |
+    | `avisar a32a` | `202`, `"duplicados": 1`, nenhum incidente novo |
+    | `avisar a32b 0 0000` | `401`, `assinatura_errada` |
+    | `avisar a32c -900` | `401`, `tempo_fora` (mais de 5 min) |
+    | `curl -s -d '{}' 127.0.0.1:8090/alerta` | `401`, `sem_assinatura` |
+
+    Confira em `inv estado`: um incidente só, `nao_autorizado`, com
+    `reenvios=1`. A recusa por assinatura vem antes de ler o corpo, e cada
+    uma aparece no log com o motivo.
+
+33. **Credencial do MCP errada.** Espere a junção. Troque o token que o
+    investigador usa (ele relê a cada uso), autorize uma e avise:
+
+    ```bash
+    echo errado | sudo tee segredos/investigador/mcp-token >/dev/null
+    inv autorizar 1
+    avisar a33a
+    ```
+
+    Confira: `resultado=falhou motivo=mcp_credencial`, e `autorizações: 1`:
+    a checagem das fontes vem antes da autorização. Volte o token com
+    `sudo cp segredos/mcp-token segredos/investigador/mcp-token` (reaplicar
+    o playbook também volta).
+
+34. **Fonte ausente.** Espere a junção. `sudo docker compose stop prometheus`.
+    Confira: o aviso chega ao `receptor` e ao `avisos` como no passo 19; o
+    incidente sai `fonte_ausente` (`só alertas de fonte`), com a checagem
+    do Prometheus em erro no relatório, e `autorizações` continua `1`.
+    `sudo docker compose start prometheus`.
+
+35. **Uma fonte fora, com alerta de verdade.** Espere a junção.
+    `sudo docker compose stop loki` e
+    `curl -s -X POST '127.0.0.1:8081/falha?erro=0.3'`. Confira:
+    `resultado=parcial motivo=sem loki`, e o relatório diz que o Loki não
+    respondeu. `sudo docker compose start loki` e
+    `curl -s -X POST '127.0.0.1:8081/falha?erro=0'`. Os logs do intervalo
+    não se perdem: o Alloy guarda o cursor do journal (passo 13).
+
+36. **Investigador parado.** Espere a junção.
+    `sudo docker compose stop investigador` e
+    `curl -s -X POST '127.0.0.1:8081/falha?erro=0.3'`. Confira: o aviso
+    chega ao `receptor` e ao `avisos` do mesmo jeito. Deixe o investigador
+    parado por mais 3 min depois do aviso: a rota dele só envia no
+    `group_wait` de um grupo novo ou no `group_interval` (2 min) de um
+    grupo vivo, e com uma parada mais curta o Grafana nem tenta entregar
+    (foi o que aconteceu no primeiro ensaio). Procure a falha de entrega no
+    log do Grafana (`sudo docker compose logs grafana | grep -i notify`:
+    `Notify for alerts failed`, uma tentativa por `group_interval`). Volte
+    com `sudo docker compose start investigador` e, uns 2 min depois,
+    `curl -s -X POST '127.0.0.1:8081/falha?erro=0'`. Confira: o reenvio
+    seguinte entrega, e o incidente aparece. Se o alerta resolver antes de
+    o investigador voltar, a rota não manda resolvidos, e essa
+    investigação não acontece: o aviso original é o que fica.
+
+37. **Reiniciado no meio.** Espere a junção. `inv autorizar 1`,
+    `avisar a37a` e, antes de 60 s, `sudo docker compose restart investigador`.
+    Confira: `resultado=interrompida`, o aviso disso em `relatorios`, e
+    nenhuma execução nova sozinha.
+
+38. **Tempo esgotado.** Espere a junção. Suba o investigador com limite de
+    20 s, autorize e avise:
+
+    ```bash
+    sudo INVESTIGADOR_LIMITE_S=20 docker compose --profile investigacao up -d investigador
+    inv autorizar 1
+    avisar a38a
+    ```
+
+    Confira: `resultado=tempo_esgotado`, `motivo=passou de 20 s`, a
+    duração perto de 20 s. Volte ao limite padrão com
+    `sudo docker compose --profile investigacao up -d investigador`.
+
+39. **ntfy parado.** Espere a junção. `sudo docker compose stop ntfy` e
+    `avisar a39a`. Confira: `nao_autorizado` com `entrega=pendente` e
+    tentativas a cada 30 s no log. Em até 1 min,
+    `sudo docker compose start ntfy`: a entrega seguinte passa
+    (`entrega=entregue`). Depois de 3 tentativas, fica `entrega=falhou`. O
+    relatório inteiro está no volume de qualquer jeito
+    (`sudo docker compose exec investigador cat /dados/relatorios/<n>.md`).
+
+**Critério de saída da etapa 3** (do plano), na parte que não depende do
+modelo: evento duplicado (32), credencial inválida (32 e 33) e fonte
+ausente (34 e 35) dão resultados distinguíveis, e o aviso original chega
+com o investigador sem autorização, parado ou reiniciando (30, 36 e 37). O
+relatório verificável de um incidente conhecido vem na 3.2, com o modelo.
 
 ## Destruir
 

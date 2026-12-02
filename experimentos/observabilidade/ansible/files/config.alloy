@@ -35,6 +35,17 @@ loki.source.journal "containers" {
 loki.process "conteudo" {
   forward_to = [loki.relabel.rotulos.receiver]
 
+  // O investigador e o ntfy (etapa 3) vão para ambiente="investigador",
+  // fora do alcance do MCP: uma investigação não lê o rastro das outras,
+  // nem o que um relatório citasse.
+  stage.match {
+    selector = `{servico=~"investigador|ntfy"}`
+
+    stage.static_labels {
+      values = { ambiente = "investigador" }
+    }
+  }
+
   // Gabarito do ensaio: a injeção de falha e a linha dela vão para
   // ambiente="gabarito". O MCP só lê ambiente="lab", então o agente não
   // acha a resposta pronta; o painel humano e o README continuam vendo.

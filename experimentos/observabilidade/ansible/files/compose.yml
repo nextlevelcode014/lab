@@ -1,8 +1,9 @@
-# Stack do ensaio de observabilidade (etapas 1 e 2 do plano do infra).
-# As apps, o Loki e o Alloy só respondem dentro da VM (127.0.0.1): é por ali
-# que o README injeta falha e consulta. Prometheus e Grafana ficam na tailnet.
-# O .env deste diretório só tem o que o compose interpola (JOURNAL_GID); a
-# senha do Grafana mora no grafana.env, e os tokens do MCP em segredos/.
+# Stack do ensaio de observabilidade (etapas 1 a 3 do plano do infra).
+# As apps, o Loki, o Alloy e o investigador só respondem dentro da VM
+# (127.0.0.1): é por ali que o README injeta falha e consulta. Prometheus,
+# Grafana, MCP e ntfy ficam na tailnet. O .env deste diretório só tem o que
+# o compose interpola (JOURNAL_GID); a senha do Grafana mora no
+# grafana.env, e os tokens e segredos gerados na VM em segredos/.
 
 # Todo container escreve no journal do host, com o nome do serviço do
 # compose num campo próprio (COM_DOCKER_COMPOSE_SERVICE). É de lá que o
@@ -117,7 +118,12 @@ services:
 
   grafana:
     image: grafana/grafana:13.3.2
-    env_file: grafana.env
+    # O segundo arquivo traz o segredo do webhook do investigador e o token
+    # do ntfy, que o provisionamento dos alertas lê como $VARIAVEL. Gerados
+    # na VM pelo playbook.
+    env_file:
+      - grafana.env
+      - segredos/grafana-alertas.env
     environment:
       # O endereço pelo qual se abre o Grafana: é o que entra nos links que
       # ele gera (avisos de alerta, Explore pelo MCP). Sem isto, localhost.
@@ -136,9 +142,57 @@ services:
       - grafana-dados:/var/lib/grafana
     ports:
       - "3000:3000"
+    networks: [default, investigacao]
     depends_on:
       - prometheus
       - loki
+    logging: *logging
+    restart: unless-stopped
+
+  # Canal privado dos avisos e dos relatórios (etapa 3), na tailnet, porta
+  # 2586. Tudo negado por padrão; três usuários declarados no server.yml:
+  # o Grafana só publica em `avisos`, o investigador só em `relatorios`, e
+  # o leitor (o responsável) só lê os dois. Assim o investigador não forja
+  # um aviso. Senhas, hashes e tokens nascem na VM (segredos/ntfy).
+  ntfy:
+    image: binwiederhier/ntfy:v2.38.3
+    command: ["serve"]
+    volumes:
+      - ./segredos/ntfy-server.yml:/etc/ntfy/server.yml:ro
+      - ntfy-dados:/var/lib/ntfy
+    ports:
+      - "2586:80"
+    networks: [investigacao]
+    logging: *logging
+    restart: unless-stopped
+
+  # Recebe o webhook de alerta do Grafana, confere a assinatura, junta os
+  # alertas num incidente e roda uma investigação por vez (etapa 3). Na 3.1
+  # a investigação é simulada, sem modelo. Fica na rede `investigacao`, que
+  # não tem Prometheus nem Loki: ele só consulta pelo MCP, com o filtro.
+  # No perfil do MCP porque depende dele. A porta na VM é só para o README
+  # mandar avisos assinados à mão.
+  investigador:
+    build: ./investigador
+    profiles: [investigacao]
+    init: true
+    # Tempos do ensaio: junção de 5 min (30 no padrão) para os cenários
+    # caberem numa sessão, e simulação de 60 s, a ordem de uma investigação
+    # real, para dar tempo de reiniciar no meio dela. O limite muda pela
+    # linha de comando no teste de tempo esgotado (README).
+    environment:
+      JUNCAO_S: "300"
+      SIMULACAO_S: "60"
+      LIMITE_S: "${INVESTIGADOR_LIMITE_S:-600}"
+    volumes:
+      - ./segredos/investigador:/run/segredos:ro
+      - investigador-dados:/dados
+    ports:
+      - "127.0.0.1:8090:8080"
+    networks: [investigacao]
+    depends_on:
+      - mcp
+      - ntfy
     logging: *logging
     restart: unless-stopped
 
@@ -160,7 +214,7 @@ services:
       - --address=0.0.0.0:8000
       # Nomes pelos quais se chega aqui; outro Host leva 403 (proteção
       # contra DNS rebinding).
-      - --allowed-hosts=lab-observabilidade:8000,localhost:8000,127.0.0.1:8000
+      - --allowed-hosts=lab-observabilidade:8000,localhost:8000,127.0.0.1:8000,mcp:8000
       - --enabled-tools=search,datasource,prometheus,loki,alerting,dashboard,navigation
       - --disable-write
       - --disable-api
@@ -198,13 +252,25 @@ services:
     ports:
       - "8000:8000"
       - "127.0.0.1:8001:8001"
+    networks: [default, investigacao]
     depends_on:
       - grafana
     logging: *logging
     restart: unless-stopped
+
+# `investigacao` junta só quem o investigador precisa alcançar: Grafana
+# (que o chama), MCP e ntfy. O Prometheus e o Loki, que respondem sem
+# autenticação, ficam fora dela. Não é isolamento completo: a 9090 e a 3000
+# estão publicadas em todas as interfaces da VM, e o IP da VM é alcançável
+# de dentro do container.
+networks:
+  default:
+  investigacao:
 
 volumes:
   prometheus-dados:
   grafana-dados:
   loki-dados:
   alloy-dados:
+  ntfy-dados:
+  investigador-dados:

@@ -1,0 +1,28 @@
+# Gerido pelo Ansible. Senhas, hashes e tokens foram gerados na VM
+# (segredos/ntfy); este arquivo é segredo e fica em segredos/, modo 0600.
+#
+# Tudo negado por padrão. Os três usuários e as permissões são declarados
+# aqui e sincronizados a cada partida (ntfy v2.14+): tirar um daqui o apaga.
+base-url: "http://{{ inventory_hostname }}:2586"
+listen-http: ":80"
+cache-file: /var/lib/ntfy/cache.db
+cache-duration: 72h
+auth-file: /var/lib/ntfy/user.db
+auth-default-access: deny-all
+enable-signup: false
+enable-login: true
+
+auth-users:
+  - "leitor:{{ obs_s3['ntfy/leitor-hash'] }}:user"
+  - "grafana:{{ obs_s3['ntfy/grafana-hash'] }}:user"
+  - "investigador:{{ obs_s3['ntfy/investigador-hash'] }}:user"
+
+auth-access:
+  - "leitor:avisos:ro"
+  - "leitor:relatorios:ro"
+  - "grafana:avisos:wo"
+  - "investigador:relatorios:wo"
+
+auth-tokens:
+  - "grafana:{{ obs_s3['ntfy/grafana-token'] }}:grafana"
+  - "investigador:{{ obs_s3['ntfy/investigador-token'] }}:investigador"
