@@ -7,10 +7,12 @@ incidente, uma de cada vez. O relatório vai ao ntfy, no tópico
 outra rota (provisioning/alerting/notificacao.yml), para ele chegar mesmo
 com este serviço parado, travado ou sem autorização.
 
-Na 3.1 a investigação é **simulada**: nenhum modelo é chamado. O que se
-ensaia é tudo em volta dela, com custo zero: autenticação, reenvio,
-checagem das fontes, trava, limite de tempo, entrega e resultados que se
-distinguem. Na 3.2 o subprocesso simulado dá lugar ao `claude -p`.
+A investigação roda num subprocesso, em um de dois modos (MODO):
+
+    claude    `claude -p` só com as ferramentas do MCP, sem shell, arquivo
+              nem web, com usuário, HOME e credencial próprios (3.2)
+    simulado  nenhum modelo é chamado: ensaia tudo em volta dela com custo
+              zero (3.1)
 
 Subcomandos (dentro do container):
 
@@ -26,9 +28,12 @@ Resultados de um incidente (coluna `resultado`):
     fonte_ausente    sem investigação: só alertas de fonte, ou nenhuma fonte
     nao_autorizado   sem investigação: saldo de autorizações em zero
     tempo_esgotado   a investigação passou do limite e foi interrompida
+    teto_custo       o `claude -p` parou no --max-budget-usd
     interrompida     o serviço reiniciou com a investigação em andamento
     falhou           com o motivo: mcp_credencial, mcp_indisponivel,
-                     investigacao (o subprocesso terminou com erro)
+                     claude_credencial (o token do Claude foi recusado),
+                     claude_<subtipo> ou investigacao (o subprocesso
+                     terminou com erro)
 
 Só a biblioteca padrão. Nada do relatório nem das anotações do alerta vai
 para o log: as linhas deste serviço chegam ao Loki, e um relatório no log
@@ -75,6 +80,19 @@ TOLERANCIA_S = int(os.environ.get("TOLERANCIA_S", "300"))
 MARGEM_S = int(os.environ.get("MARGEM_S", "600"))
 # O guardrail do Loki no MCP recusa consultas acima de 6 h.
 JANELA_MAX_S = int(os.environ.get("JANELA_MAX_S", "21600"))
+
+MODO = os.environ.get("MODO", "simulado")
+APP = os.path.dirname(os.path.abspath(__file__))
+CLAUDE = os.environ.get("CLAUDE", "claude")
+# Fixado: o padrão do CLI muda com as versões, e o ensaio registra o modelo.
+MODELO = os.environ.get("MODELO", "claude-opus-5-5")
+# Teto por investigação, sobre a estimativa de custo do próprio CLI. Pode
+# passar um pouco: ele confere depois de cada turno. Referência da etapa 2:
+# US$ 0,43 a 0,95.
+ORCAMENTO_USD = os.environ.get("ORCAMENTO_USD", "1.50")
+# Erros de API que o stream-json marca em system/api_retry e que querem
+# dizer credencial, não rede.
+ERROS_DE_CREDENCIAL = {"authentication_failed", "oauth_org_not_allowed", "account_on_hold", "billing_error"}
 
 CABECALHO_ASSINATURA = "X-Grafana-Alerting-Signature"
 CABECALHO_TEMPO = "X-Grafana-Alerting-Timestamp"
@@ -132,6 +150,7 @@ def banco():
 
 def criar_banco():
     os.makedirs(os.path.join(DADOS, "relatorios"), exist_ok=True)
+    os.makedirs(os.path.join(DADOS, "transcricoes"), exist_ok=True)
     with banco() as conexao:
         conexao.execute("PRAGMA journal_mode=WAL")
         conexao.executescript(
@@ -167,6 +186,11 @@ def criar_banco():
             INSERT OR IGNORE INTO autorizacao (id, saldo) VALUES (1, 0);
             """
         )
+        # Colunas da 3.2, num banco que a 3.1 já criou.
+        existentes = {linha["name"] for linha in conexao.execute("PRAGMA table_info(incidentes)")}
+        for coluna, tipo in (("custo_usd", "REAL"), ("turnos", "INTEGER"), ("ferramentas", "INTEGER")):
+            if coluna not in existentes:
+                conexao.execute(f"ALTER TABLE incidentes ADD COLUMN {coluna} {tipo}")
 
 
 def retomar():
@@ -416,17 +440,18 @@ def consumir_autorizacao():
     return None if linha is None else linha["saldo"]
 
 
-def rodar(entrada):
-    """A investigação num processo à parte, com tempo limite. Devolve
-    (resultado, motivo, saída)."""
-    comando = [sys.executable, os.path.abspath(__file__), "simular"]
+def executar(comando, ambiente, entrada=None):
+    """Um processo à parte, com tempo limite. Passou, SIGINT (o `claude -p`
+    termina o turno e devolve o resultado) e, 30 s depois, SIGKILL.
+    Devolve (código, saída, erro, esgotou)."""
     processo = subprocess.Popen(
         comando, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, cwd="/vazio" if os.path.isdir("/vazio") else None,
-        env={"PATH": os.environ.get("PATH", ""), "SIMULACAO_S": str(SIMULACAO_S)},
+        env={"PATH": os.environ.get("PATH", ""), **ambiente},
     )
     try:
-        saida, erro = processo.communicate(json.dumps(entrada), timeout=LIMITE_S)
+        saida, erro = processo.communicate(entrada, timeout=LIMITE_S)
+        return processo.returncode, saida, erro, False
     except subprocess.TimeoutExpired:
         processo.send_signal(signal.SIGINT)
         try:
@@ -434,10 +459,106 @@ def rodar(entrada):
         except subprocess.TimeoutExpired:
             processo.kill()
             saida, erro = processo.communicate()
-        return "tempo_esgotado", f"passou de {LIMITE_S} s", saida
-    if processo.returncode != 0:
-        return "falhou", "investigacao", (erro or "")[-500:]
-    return "concluida", None, saida
+        return processo.returncode, saida, erro, True
+
+
+def montar_prompt(entrada):
+    alertas = []
+    for alerta in entrada["alertas"]:
+        linha = f"- {alerta['nome']}"
+        if alerta["regra"] != alerta["nome"]:
+            linha += f" (regra {alerta['regra']})"
+        if alerta["servico"]:
+            linha += f", serviço {alerta['servico']}"
+        alertas.append(linha + f", disparou às {alerta['inicio']}")
+    if entrada["fontes_ausentes"]:
+        fontes = ("Na checagem feita antes desta investigação, não responderam: "
+                  + ", ".join(entrada["fontes_ausentes"]) + ". Conte com essa lacuna.")
+    else:
+        fontes = "Na checagem feita antes desta investigação, Prometheus e Loki responderam."
+    with open(os.path.join(APP, "prompt.md")) as arquivo:
+        modelo = arquivo.read()
+    return (modelo.replace("{{ALERTAS}}", "\n".join(alertas))
+            .replace("{{INICIO}}", entrada["janela"][0]).replace("{{FIM}}", entrada["janela"][1])
+            .replace("{{FONTES}}", fontes))
+
+
+def rodar_claude(entrada):
+    """O `claude -p` só com o MCP. O HOME e a configuração são os da imagem,
+    vazios: nada de CLAUDE.md, plugin, hook ou configuração de alguém
+    (infra#138). A transcrição inteira fica no volume, nunca no log."""
+    comando = [
+        CLAUDE, "-p", montar_prompt(entrada),
+        "--model", MODELO,
+        "--mcp-config", os.path.join(APP, "mcp.json"), "--strict-mcp-config",
+        "--tools", "", "--allowedTools", "mcp__grafana-lab",
+        "--disable-slash-commands", "--no-session-persistence",
+        "--max-budget-usd", ORCAMENTO_USD,
+        "--output-format", "stream-json", "--verbose",
+    ]
+    ambiente = {
+        "HOME": os.environ.get("HOME", "/home/investigador"),
+        "CLAUDE_CONFIG_DIR": os.environ.get("CLAUDE_CONFIG_DIR", "/home/investigador/.claude"),
+        "CLAUDE_CODE_OAUTH_TOKEN": segredo("claude-token"),
+        "LAB_MCP_TOKEN": segredo("mcp-token"),
+        # Nada sai além das chamadas ao modelo: sem atualização, telemetria,
+        # relatório de erro nem busca de feature flags. DISABLE_UPDATES
+        # também trava `claude update`; o DISABLE_AUTOUPDATER sozinho não.
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        "DISABLE_UPDATES": "1",
+    }
+    codigo, saida, erro, esgotou = executar(comando, ambiente)
+    with open(os.path.join(DADOS, "transcricoes", f"{entrada['incidente']}.jsonl"), "w") as arquivo:
+        arquivo.write(saida or "")
+
+    eventos = []
+    for linha in (saida or "").splitlines():
+        try:
+            eventos.append(json.loads(linha))
+        except ValueError:
+            pass
+    inicio = next((e for e in eventos if e.get("type") == "system" and e.get("subtype") == "init"), {})
+    final = next((e for e in reversed(eventos) if e.get("type") == "result"), None)
+    erros_api = {e.get("error") for e in eventos if e.get("type") == "system" and e.get("subtype") == "api_retry"}
+    metricas = {
+        "custo_usd": (final or {}).get("total_cost_usd"),
+        "turnos": (final or {}).get("num_turns"),
+        "ferramentas": sum(1 for e in eventos if e.get("type") == "assistant"
+                           for b in e.get("message", {}).get("content", []) if b.get("type") == "tool_use"),
+    }
+    servidores = {s.get("name"): s.get("status") for s in inicio.get("mcp_servers", [])}
+    texto = (final or {}).get("result") or ""
+
+    if esgotou:
+        return "tempo_esgotado", f"passou de {LIMITE_S} s", texto, metricas
+    if final is None:
+        if erros_api & ERROS_DE_CREDENCIAL:
+            return "falhou", "claude_credencial", "", metricas
+        return "falhou", "claude_sem_resultado", (erro or "")[-500:], metricas
+    if servidores.get("grafana-lab") not in (None, "connected", "pending"):
+        return "falhou", "mcp_indisponivel", texto, metricas
+    subtipo = final.get("subtype") or ""
+    if subtipo == "success" and not final.get("is_error"):
+        return "concluida", None, texto, metricas
+    if "budget" in subtipo:
+        return "teto_custo", f"passou de US$ {ORCAMENTO_USD}", texto, metricas
+    if erros_api & ERROS_DE_CREDENCIAL or re.search(r"auth|401|oauth|log ?in", texto.lower()):
+        return "falhou", "claude_credencial", texto[:300], metricas
+    return "falhou", f"claude_{subtipo or 'erro'}", texto[:300], metricas
+
+
+def rodar(entrada):
+    """Devolve (resultado, motivo, saída, métricas)."""
+    if MODO == "claude":
+        return rodar_claude(entrada)
+    codigo, saida, erro, esgotou = executar(
+        [sys.executable, os.path.abspath(__file__), "simular"],
+        {"SIMULACAO_S": str(SIMULACAO_S)}, json.dumps(entrada))
+    if esgotou:
+        return "tempo_esgotado", f"passou de {LIMITE_S} s", saida, {}
+    if codigo != 0:
+        return "falhou", "investigacao", (erro or "")[-500:], {}
+    return "concluida", None, saida, {}
 
 
 def investigar(incidente):
@@ -471,13 +592,14 @@ def investigar(incidente):
     saldo = consumir_autorizacao()
     if saldo is None:
         return {**campos, "resultado": "nao_autorizado", "motivo": "saldo zero"}, alertas, corpo
-    log("info", "investigação iniciada", incidente=incidente, saldo_restante=saldo)
+    log("info", "investigação iniciada", incidente=incidente, saldo_restante=saldo, modo=MODO)
 
     entrada = {"incidente": incidente, "janela": [campos["janela_inicio"], campos["janela_fim"]],
                "alertas": alertas, "fontes_ausentes": ausentes}
     comeco = time.monotonic()
-    resultado, motivo, corpo = rodar(entrada)
+    resultado, motivo, corpo, metricas = rodar(entrada)
     campos["duracao_s"] = round(time.monotonic() - comeco, 1)
+    campos.update(metricas)
     if resultado == "concluida" and ausentes:
         resultado, motivo = "parcial", "sem " + ", ".join(ausentes)
     return {**campos, "resultado": resultado, "motivo": motivo}, alertas, corpo
@@ -501,6 +623,9 @@ def relatorio(incidente, campos, alertas, corpo):
             linhas.append(f"- Fontes: {campos['fontes']}")
     if campos.get("duracao_s") is not None:
         linhas.append(f"- Duração: {campos['duracao_s']} s")
+    if campos.get("custo_usd") is not None:
+        linhas.append(f"- Custo estimado: US$ {campos['custo_usd']:.2f}, {campos.get('turnos')} turnos,"
+                      f" {campos.get('ferramentas')} chamadas de ferramenta ({MODELO})")
     if corpo:
         linhas += ["", corpo.strip()]
     return "\n".join(linhas) + "\n"
@@ -518,12 +643,14 @@ def processar(incidente):
         conexao.execute(
             "UPDATE incidentes SET estado = 'terminado', entrega = 'pendente', resultado = :resultado,"
             " motivo = :motivo, janela_inicio = :janela_inicio, janela_fim = :janela_fim,"
-            " fontes = :fontes, duracao_s = :duracao_s WHERE id = :id",
-            {"motivo": None, "fontes": None, "duracao_s": None, **campos, "id": incidente},
+            " fontes = :fontes, duracao_s = :duracao_s, custo_usd = :custo_usd, turnos = :turnos,"
+            " ferramentas = :ferramentas WHERE id = :id",
+            {"motivo": None, "fontes": None, "duracao_s": None, "custo_usd": None, "turnos": None,
+             "ferramentas": None, **campos, "id": incidente},
         )
     log("aviso" if campos["resultado"] != "concluida" else "info", "incidente terminado",
         incidente=incidente, resultado=campos["resultado"], motivo=campos.get("motivo"),
-        duracao_s=campos.get("duracao_s"))
+        duracao_s=campos.get("duracao_s"), custo_usd=campos.get("custo_usd"), turnos=campos.get("turnos"))
 
 
 def entregar(incidente):
@@ -620,7 +747,8 @@ def servir():
     criar_banco()
     retomar()
     threading.Thread(target=trabalhar, daemon=True).start()
-    log("info", "investigador iniciado", porta=PORTA, limite_s=LIMITE_S, juncao_s=JUNCAO_S)
+    log("info", "investigador iniciado", porta=PORTA, modo=MODO, limite_s=LIMITE_S, juncao_s=JUNCAO_S,
+        orcamento_usd=ORCAMENTO_USD if MODO == "claude" else None)
     ThreadingHTTPServer(("0.0.0.0", PORTA), Handler).serve_forever()
 
 
@@ -644,7 +772,8 @@ def estado():
     for i in incidentes:
         print(f"#{i['id']} {i['criado']} {i['estado']} resultado={i['resultado']} motivo={i['motivo']}"
               f" alertas={i['alertas']} reenvios={i['reenvios']} entrega={i['entrega']}"
-              f" tentativas={i['tentativas']} duracao_s={i['duracao_s']}")
+              f" tentativas={i['tentativas']} duracao_s={i['duracao_s']} custo_usd={i['custo_usd']}"
+              f" turnos={i['turnos']} ferramentas={i['ferramentas']}")
 
 
 def main():

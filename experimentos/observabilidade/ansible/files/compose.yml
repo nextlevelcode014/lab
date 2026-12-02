@@ -167,23 +167,26 @@ services:
     restart: unless-stopped
 
   # Recebe o webhook de alerta do Grafana, confere a assinatura, junta os
-  # alertas num incidente e roda uma investigação por vez (etapa 3). Na 3.1
-  # a investigação é simulada, sem modelo. Fica na rede `investigacao`, que
-  # não tem Prometheus nem Loki: ele só consulta pelo MCP, com o filtro.
-  # No perfil do MCP porque depende dele. A porta na VM é só para o README
-  # mandar avisos assinados à mão.
+  # alertas num incidente e roda uma investigação por vez (etapa 3): um
+  # `claude -p` só com o MCP (3.2), ou a simulada, sem modelo (3.1). Fica na
+  # rede `investigacao`, que não tem Prometheus nem Loki: ele só consulta
+  # pelo MCP, com o filtro. No perfil do MCP porque depende dele. A porta
+  # na VM é só para o README mandar avisos assinados à mão.
   investigador:
     build: ./investigador
     profiles: [investigacao]
     init: true
     # Tempos do ensaio: junção de 5 min (30 no padrão) para os cenários
     # caberem numa sessão, e simulação de 60 s, a ordem de uma investigação
-    # real, para dar tempo de reiniciar no meio dela. O limite muda pela
-    # linha de comando no teste de tempo esgotado (README).
+    # real, para dar tempo de reiniciar no meio dela. Modo, limite de tempo
+    # e teto de custo mudam pela linha de comando nos testes (README).
+    # Nenhuma investigação roda sem autorização, em nenhum modo.
     environment:
+      MODO: "${INVESTIGADOR_MODO:-claude}"
       JUNCAO_S: "300"
       SIMULACAO_S: "60"
       LIMITE_S: "${INVESTIGADOR_LIMITE_S:-600}"
+      ORCAMENTO_USD: "${INVESTIGADOR_ORCAMENTO_USD:-1.50}"
     volumes:
       - ./segredos/investigador:/run/segredos:ro
       - investigador-dados:/dados

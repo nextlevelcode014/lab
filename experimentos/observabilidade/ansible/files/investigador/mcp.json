@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "grafana-lab": {
+      "type": "http",
+      "url": "http://mcp:8000/mcp",
+      "headers": {
+        "Authorization": "Bearer ${LAB_MCP_TOKEN}"
+      }
+    }
+  }
+}

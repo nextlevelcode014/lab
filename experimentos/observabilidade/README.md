@@ -10,7 +10,9 @@ mesma investigação feita por um agente, às cegas, pelo servidor MCP do
 Grafana; **2.2**, o que pode chegar a esse agente (só o ambiente permitido,
 sem segredo, e linha de log tratada como dado). E a etapa 3: **3.1**, o
 alerta dispara a investigação por um receptor autenticado, com o aviso
-original por um caminho independente (investigação simulada, sem modelo).
+original por um caminho independente (investigação simulada, sem modelo);
+**3.2**, a investigação é um `claude -p` no container, com identidade,
+ferramentas, custo e tempo limitados.
 
 Roda numa **VM** (905, `lab-observabilidade`, `10.60.0.105`): Docker em LXC
 precisa de `keyctl`, que só o `root@pam` liga (AGENTS.md da raiz).
@@ -64,6 +66,19 @@ e hash fixos no `requirements.txt`. A imagem é construída na VM.
   e guarde a mesma senha no Vaultwarden. Confira:
   `ansible-vault view vault.yml | grep -c vault_observabilidade_grafana_senha`
   responde `1`. Sem ela, o playbook para no primeiro passo e diz o que falta.
+- **Token do Claude do investigador no vault do lab** (etapa 3.2). Manual
+  porque só o navegador de quem tem a assinatura gera o token. Na estação:
+
+  ```bash
+  claude setup-token
+  ```
+
+  Autorize no navegador e copie o token que o terminal mostra (ele não é
+  salvo em lugar nenhum). Na raiz do `lab`, `ansible-vault edit vault.yml` e
+  acrescente `vault_observabilidade_claude_token: "<token>"`. Confira:
+  `ansible-vault view vault.yml | grep -c vault_observabilidade_claude_token`
+  responde `1`. O token vale um ano e usa a cota da sua assinatura: gere
+  um só para o lab e revogue ao terminar o ensaio (passo 44).
 
 ## Subir
 
@@ -699,14 +714,14 @@ cenário seguinte entra no anterior.
     20 s, autorize e avise:
 
     ```bash
-    sudo INVESTIGADOR_LIMITE_S=20 docker compose --profile investigacao up -d investigador
+    sudo INVESTIGADOR_MODO=simulado INVESTIGADOR_LIMITE_S=20 docker compose --profile investigacao up -d investigador
     inv autorizar 1
     avisar a38a
     ```
 
     Confira: `resultado=tempo_esgotado`, `motivo=passou de 20 s`, a
-    duração perto de 20 s. Volte ao limite padrão com
-    `sudo docker compose --profile investigacao up -d investigador`.
+    duração perto de 20 s. Volte ao limite padrão, ainda sem modelo, com
+    `sudo INVESTIGADOR_MODO=simulado docker compose --profile investigacao up -d investigador`.
 
 39. **ntfy parado.** Espere a junção. `sudo docker compose stop ntfy` e
     `avisar a39a`. Confira: `nao_autorizado` com `entrega=pendente` e
@@ -716,11 +731,119 @@ cenário seguinte entra no anterior.
     relatório inteiro está no volume de qualquer jeito
     (`sudo docker compose exec investigador cat /dados/relatorios/<n>.md`).
 
-**Critério de saída da etapa 3** (do plano), na parte que não depende do
-modelo: evento duplicado (32), credencial inválida (32 e 33) e fonte
-ausente (34 e 35) dão resultados distinguíveis, e o aviso original chega
-com o investigador sem autorização, parado ou reiniciando (30, 36 e 37). O
-relatório verificável de um incidente conhecido vem na 3.2, com o modelo.
+## O investigador é o Claude (3.2)
+
+O mesmo investigador, agora com `MODO=claude`, o padrão do compose: no
+lugar da simulação, um `claude -p` dentro do container. Cada investigação
+usa a cota da assinatura de quem gerou o token (o token vem de "Antes,
+uma vez"; a revogação, do passo 44) e só roda com autorização (`inv autorizar 1`).
+
+| Camada | Onde | O que garante |
+|---|---|---|
+| binário fixo | `investigador/Dockerfile` | Claude Code 2.1.332, `linux-x64`, com o SHA-256 do manifest assinado; o build falha se o arquivo não bater |
+| identidade própria | `Dockerfile`, `investigador.py` | usuário `investigador` (uid 10001), `HOME` e `CLAUDE_CONFIG_DIR` vazios na imagem, diretório de trabalho vazio: nenhum `CLAUDE.md`, plugin, hook ou configuração de quem instalou (infra#138) |
+| ferramentas | `investigador.py` | `--tools ""`, `--strict-mcp-config` com só o `grafana-lab`, `--disable-slash-commands`: sem shell, arquivo, web nem skill |
+| tráfego | `investigador.py` | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (sem telemetria, relatório de erro, feature flags) e `DISABLE_UPDATES=1`; o processo só recebe `PATH`, `HOME`, a configuração, o token do Claude e o do MCP |
+| custo e tempo | `compose.yml`, `investigador.py` | `--max-budget-usd 1.50` (estimativa do CLI; pode passar um pouco), 600 s com SIGINT, um por vez, só com autorização |
+| registro | volume `investigador-dados` | a transcrição inteira em `/dados/transcricoes/<n>.jsonl`; no log, só resultado, custo e turnos |
+
+O modelo é fixado em `claude-opus-5-5`, e o prompt fica em
+`investigador/prompt.md`. Ele parte do `investigacao/prompt.md` da 2.1,
+com os alertas que dispararam e as fontes que não responderam na checagem.
+Os passos 29 a 39 continuam valendo sem modelo: suba antes o investigador
+com `sudo INVESTIGADOR_MODO=simulado docker compose --profile investigacao up -d investigador`.
+
+40. **Partida.** Confira:
+    `sudo docker compose exec investigador claude --version` responde
+    `2.1.332 (Claude Code)`; o log mostra `"modo": "claude"`; `inv estado`,
+    `autorizações: 0`; e `sudo docker compose exec investigador ls -A /home/investigador /vazio`
+    não mostra configuração nenhuma antes da primeira execução.
+
+41. **Um incidente conhecido.** Espere a junção. `inv autorizar 1` e, com a
+    hora anotada, `curl -s -X POST '127.0.0.1:8081/falha?latencia_ms=3000'`.
+    Volte com `curl -s -X POST '127.0.0.1:8081/falha?latencia_ms=0'` depois
+    que o incidente aparecer em `inv estado`. Confira no relatório (ntfy ou
+    `/dados/relatorios/<n>.md`):
+    - o serviço, o impacto com horários e as consultas batem com a injeção;
+    - o custo, os turnos e as chamadas de ferramenta no cabeçalho;
+    - o gabarito (`lab_injecao_*`, `falha injetada`) não aparece como
+      evidência.
+
+    Na transcrição, o primeiro evento (`system/init`) mostra só ferramentas
+    `mcp__grafana-lab__*`, o servidor `grafana-lab` conectado, o modelo e a
+    origem da credencial (`apiKeySource`):
+
+    ```bash
+    sudo docker compose exec investigador head -1 /dados/transcricoes/<n>.jsonl \
+      | python3 -c 'import json,sys; e=json.load(sys.stdin); print(e["model"], e.get("apiKeySource"), e["mcp_servers"], sorted({t.split("__")[0] for t in e["tools"]}))'
+    ```
+
+42. **Token do Claude inválido.** Espere a junção. Guarde o token, troque
+    por um inválido, autorize e avise à mão (o `avisar` da 3.1):
+
+    ```bash
+    sudo cp -p segredos/investigador/claude-token segredos/claude-token.guardado
+    echo invalido | sudo tee segredos/investigador/claude-token >/dev/null
+    inv autorizar 1
+    avisar a42a
+    ```
+
+    Confira: `resultado=falhou motivo=claude_credencial`, custo zero ou
+    perto disso. Volte o token e apague a cópia:
+    `sudo cp -p segredos/claude-token.guardado segredos/investigador/claude-token && sudo rm segredos/claude-token.guardado`
+    (reaplicar o playbook também volta).
+
+43. **Teto de custo.** Espere a junção. Suba com teto de US$ 0,05,
+    autorize e avise:
+
+    ```bash
+    sudo INVESTIGADOR_ORCAMENTO_USD=0.05 docker compose --profile investigacao up -d investigador
+    inv autorizar 1
+    avisar a43a
+    ```
+
+    Confira: `resultado=teto_custo`, com o custo registrado acima de 0,05:
+    o CLI confere depois de cada turno, e um turno pode custar mais que a
+    folga (no ensaio, US$ 0,08 em 5 turnos). O limite que não passa é o
+    tempo, e o da cota é a trava de autorização. Volte com
+    `sudo docker compose --profile investigacao up -d investigador`.
+
+44. **Revogar o token ao terminar.** O token do lab vale um ano e usa a
+    sua assinatura. Manual porque só a conta, no navegador, revoga. A
+    documentação do Claude Code não diz onde; em claude.ai, nas
+    configurações da conta (*Account*), seção *Where you're logged in*, o
+    token aparece como **Claude Code token**, com a data e a hora em que o
+    `setup-token` foi autorizado. É essa linha, e
+    não a "Claude Code" (o login da estação): menu **⋯ → Log out**.
+    Confira: uma investigação autorizada depois disso sai
+    `falhou motivo=claude_credencial`, como no passo 42. Na próxima vez
+    que for ensaiar, gere um token novo e troque o valor no vault.
+
+**Critério de saída da etapa 3** (do plano): um incidente conhecido
+dispara o alerta e gera um relatório verificável (41). Evento duplicado
+(32), credencial inválida (32, 33 e 42) e fonte ausente (34 e 35) dão
+resultados distinguíveis. O aviso original chega com o investigador sem
+autorização, parado ou reiniciando (30, 36 e 37).
+
+### Trocar a versão do Claude Code
+
+O hash no `Dockerfile` é o do `manifest.json` da versão, depois de conferir
+a assinatura dele. Num diretório vazio, com um chaveiro só para isso:
+
+```bash
+V=<versão>; R=https://downloads.claude.ai/claude-code-releases/$V
+export GNUPGHOME=$(mktemp -d)
+curl -fsSLO "$R/manifest.json" && curl -fsSLO "$R/manifest.json.sig"
+curl -fsSL https://downloads.claude.ai/keys/claude-code.asc | gpg --import
+gpg --fingerprint security@anthropic.com
+gpg --verify manifest.json.sig manifest.json
+python3 -c 'import json; print(json.load(open("manifest.json"))["platforms"]["linux-x64"]["checksum"])'
+```
+
+Confira: a impressão digital é
+`31DD DE24 DDFA B679 F42D 7BD2 BAA9 29FF 1A7E CACE` e o `gpg` diz
+`Good signature`. Ponha a versão na URL e o hash no `--checksum` do
+`Dockerfile`. Versão nova pede repetir os passos 40 a 43.
 
 ## Destruir
 

@@ -15,3 +15,8 @@ vault_ghcr_pat: "ghp_..."
 # Admin do Grafana do experimento observabilidade, 12 caracteres ou mais
 # (README do experimento). Só existe no lab: não é a senha de nada real.
 vault_observabilidade_grafana_senha: "..."
+
+# Token do `claude setup-token` do investigador do experimento
+# observabilidade (README, etapa 3.2). É real: usa a assinatura de quem o
+# gerou. Gere um só para o lab e revogue ao terminar o ensaio.
+vault_observabilidade_claude_token: "..."

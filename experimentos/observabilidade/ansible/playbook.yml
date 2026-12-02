@@ -19,15 +19,17 @@
     obs_ntfy_imagem: "{{ (lookup('ansible.builtin.file', 'compose.yml') | from_yaml).services.ntfy.image }}"
 
   pre_tasks:
-    - name: Exigir a auth key do Tailscale e a senha do Grafana no vault
+    - name: Exigir a auth key do Tailscale, a senha do Grafana e o token do Claude no vault
       ansible.builtin.assert:
         that:
           - vault_tailscale_authkey is defined and vault_tailscale_authkey | length > 0
           - vault_observabilidade_grafana_senha is defined and vault_observabilidade_grafana_senha | length >= 12
+          - vault_observabilidade_claude_token is defined and vault_observabilidade_claude_token | length > 0
         fail_msg: >-
-          Falta vault_tailscale_authkey (docs/tailscale.md) ou
-          vault_observabilidade_grafana_senha, com 12 caracteres ou mais
-          (README do experimento), no vault.yml da raiz do lab.
+          Falta vault_tailscale_authkey (docs/tailscale.md),
+          vault_observabilidade_grafana_senha, com 12 caracteres ou mais, ou
+          vault_observabilidade_claude_token (README do experimento) no
+          vault.yml da raiz do lab.
       run_once: true
 
     - name: Esperar o SSH
@@ -347,6 +349,17 @@
         - { nome: ntfy-token, origem: ntfy/investigador-token }
       loop_control:
         label: "{{ item.nome }}"
+      no_log: true
+
+    # O único segredo do investigador que vem do vault: o token do
+    # `claude setup-token`, ligado à assinatura do responsável. Ele não nasce
+    # na VM porque só o navegador do responsável o gera.
+    - name: Gravar o token do Claude do investigador
+      ansible.builtin.copy:
+        dest: "{{ obs_dir }}/segredos/investigador/claude-token"
+        content: "{{ vault_observabilidade_claude_token }}"
+        owner: "10001"
+        mode: "0400"
       no_log: true
 
     - name: Subir a stack
