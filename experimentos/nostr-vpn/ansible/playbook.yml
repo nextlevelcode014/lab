@@ -1,0 +1,163 @@
+---
+# nostr-vpn (nvpn) numa VM do lab, como "nó 2" de uma rede mesh cujo admin
+# é o desktop. Tailscale com tag:lab (auth key efêmera, do vault do lab), o
+# binário estático do nvpn conferido pelo sha256 e as ferramentas de rede
+# das fases seguintes. O playbook NÃO roda nvpn init/start nem entra em
+# rede: isso é o exercício, feito à mão (README).
+- name: nostr-vpn no lab
+  hosts: nostr_vpn
+  become: true
+  gather_facts: false
+  vars_files:
+    - "{{ playbook_dir }}/../../../vault.yml"
+  vars:
+    nvpn_versao: "4.1.27"
+    nvpn_tarball: "nvpn-v{{ nvpn_versao }}-x86_64-unknown-linux-musl.tar.gz"
+    nvpn_url: "https://github.com/mmalmi/nostr-vpn/releases/download/v{{ nvpn_versao }}/{{ nvpn_tarball }}"
+    nvpn_sha256: "2c5c3fc87d667a52db1b9f742138d964c33ea88db9efbb8cd7d56b853f1bca58"
+    nvpn_dir: /opt/nvpn
+
+  pre_tasks:
+    - name: Exigir a auth key do Tailscale no vault
+      ansible.builtin.assert:
+        that: vault_tailscale_authkey is defined and vault_tailscale_authkey | length > 0
+        fail_msg: >-
+          Falta vault_tailscale_authkey no vault.yml da raiz do lab
+          (docs/tailscale.md).
+      run_once: true
+
+    - name: Esperar o SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+    # Mesmo motivo do experimento coolify: sem esperar, o apt briga pela
+    # trava com o cloud-init. O rc 2 é só o aviso de `user:` DEPRECATED.
+    - name: Esperar o cloud-init terminar
+      ansible.builtin.command: cloud-init status --wait --format json
+      register: lab_cloud_init
+      changed_when: false
+      failed_when: >-
+        lab_cloud_init.rc not in [0, 2]
+        or (lab_cloud_init.stdout | from_json).errors | length > 0
+
+    # DNS por TLS (porta 853): Quad9 primeiro e Cloudflare de reserva. A
+    # rede de casa já bloqueou o Quad9 inteiro (53, 853 e 443) e deixou a
+    # Cloudflare passar; o resolved troca de servidor sozinho quando um
+    # falha. Cifrado, a rede também não vê o que o lab consulta.
+    #
+    # Os servidores vão no link eth0, com o nome para validar o certificado
+    # (#dns.quad9.net). O cloud-init já põe o Quad9 ali, mas sem nome, e o
+    # resolved usa o servidor do link antes do global: com TLS e sem nome, a
+    # consulta não completa. O DNS= vazio apaga a lista do netplan.
+    - name: Criar os diretórios de config do DNS
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - /etc/systemd/network/10-netplan-eth0.network.d
+        - /etc/systemd/resolved.conf.d
+
+    - name: Pôr o Quad9 e a Cloudflare com nome no eth0
+      ansible.builtin.copy:
+        dest: /etc/systemd/network/10-netplan-eth0.network.d/lab-dns.conf
+        mode: "0644"
+        content: |
+          # Gerido pelo Ansible (experimento do lab).
+          [Network]
+          DNS=
+          DNS=9.9.9.9#dns.quad9.net 1.1.1.1#cloudflare-dns.com 149.112.112.112#dns.quad9.net 1.0.0.1#cloudflare-dns.com
+          DNSOverTLS=yes
+      register: lab_dns_link
+
+    - name: Exigir TLS no resolved
+      ansible.builtin.copy:
+        dest: /etc/systemd/resolved.conf.d/lab-dns.conf
+        mode: "0644"
+        content: |
+          # Gerido pelo Ansible (experimento do lab).
+          [Resolve]
+          DNSOverTLS=yes
+      register: lab_dns_resolved
+
+    - name: Aplicar o DNS no eth0
+      ansible.builtin.shell: networkctl reload && networkctl reconfigure eth0
+      when: lab_dns_link is changed
+      changed_when: true
+
+    - name: Aplicar o DNS no resolved
+      ansible.builtin.systemd_service:
+        name: systemd-resolved
+        state: restarted
+      when: lab_dns_link is changed or lab_dns_resolved is changed
+
+    - name: Coletar fatos
+      ansible.builtin.setup:
+
+  roles:
+    - role: artis3n.tailscale.machine
+      vars:
+        tailscale_authkey: "{{ vault_tailscale_authkey }}"
+        # --accept-dns=false: o DNS da tailnet aponta primeiro para o AdGuard
+        # do Pi, que a ACL não deixa o tag:lab alcançar; a VM fica no DNS
+        # por TLS acima.
+        tailscale_args: "--ssh --accept-dns=false --hostname={{ inventory_hostname }}"
+
+  tasks:
+    # iproute2 e nftables já vêm na imagem; listar garante e documenta. O
+    # tcpdump e o iperf3 são das fases de captura e de desempenho.
+    - name: Instalar as ferramentas de rede
+      ansible.builtin.apt:
+        name:
+          - iproute2
+          - nftables
+          - tcpdump
+          - iperf3
+        update_cache: true
+
+    - name: Conferir o /dev/net/tun
+      ansible.builtin.stat:
+        path: /dev/net/tun
+      register: nvpn_tun
+      failed_when: not nvpn_tun.stat.exists or not nvpn_tun.stat.ischr
+
+    - name: Criar o diretório do nvpn
+      ansible.builtin.file:
+        path: "{{ nvpn_dir }}/{{ nvpn_versao }}"
+        state: directory
+        mode: "0755"
+
+    # O checksum faz o get_url recusar um arquivo diferente do publicado:
+    # o tarball nem chega a ser aberto se o sha256 não bater.
+    - name: Baixar o tarball do nvpn, conferindo o sha256
+      ansible.builtin.get_url:
+        url: "{{ nvpn_url }}"
+        dest: "{{ nvpn_dir }}/{{ nvpn_tarball }}"
+        checksum: "sha256:{{ nvpn_sha256 }}"
+        mode: "0644"
+
+    # Só o binário: o install.sh do tarball não é usado (o pedido é ter o
+    # nvpn no PATH, e init/serviço são o exercício).
+    - name: Extrair o tarball
+      ansible.builtin.unarchive:
+        src: "{{ nvpn_dir }}/{{ nvpn_tarball }}"
+        dest: "{{ nvpn_dir }}/{{ nvpn_versao }}"
+        remote_src: true
+        creates: "{{ nvpn_dir }}/{{ nvpn_versao }}/nvpn/nvpn"
+
+    - name: Instalar o binário em /usr/local/bin
+      ansible.builtin.copy:
+        src: "{{ nvpn_dir }}/{{ nvpn_versao }}/nvpn/nvpn"
+        dest: /usr/local/bin/nvpn
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Como entrar
+      ansible.builtin.debug:
+        msg: >-
+          nvpn {{ nvpn_versao }} em /usr/local/bin/nvpn, sem rede configurada.
+          Antes do primeiro uso: ssh root@proxmox qm snapshot 904 antes-nvpn.
+          SSH (salta pelo Proxmox, docs/proxmox.md seção 5):
+          ssh {{ ansible_host }}.
