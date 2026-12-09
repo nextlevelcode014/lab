@@ -53,6 +53,6 @@ para trabalhar neste repositório estão nos arquivos versionados acima.
 | [coolify-hetzner](experimentos/coolify-hetzner/README.md) | Hetzner (cx23, projeto lab) | Coolify com IP público: deploy de site e TLS |
 | [docker-mailserver](experimentos/docker-mailserver/README.md) | Proxmox (VM 903) | SMTP e IMAP com TLS, entrega local e restauração |
 | [observabilidade](experimentos/observabilidade/README.md) | Proxmox (VM 905) | Prometheus e Grafana: métricas de taxa, erros e latência de duas apps com falha injetada |
-| [nostr-vpn](experimentos/nostr-vpn/README.md) | Proxmox (VM 904) | nvpn como segundo nó de uma rede mesh: join-request, aprovação, NAT e convivência com o Tailscale |
+| [nostr-vpn](experimentos/nostr-vpn/README.md) | Proxmox (VMs 904, 906–908) | nvpn como segundo nó de uma rede mesh (904) e uma rede nvpn só do lab, com admin próprio, para testes destrutivos (906–908) |
 | [audiobookshelf](experimentos/audiobookshelf/README.md) | Proxmox (VM 901) | Audiobookshelf: biblioteca, app no celular e backup que volta |
 | [roadmap-terraform](experimentos/roadmap-terraform/README.md) | Local ou Proxmox (VMs 990–999) | Exercícios do roadmap.sh de Terraform, um por tópico |

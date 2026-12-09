@@ -1,11 +1,14 @@
 ---
-# nostr-vpn (nvpn) numa VM do lab, como "nó 2" de uma rede mesh cujo admin
-# é o desktop. Tailscale com tag:lab (auth key efêmera, do vault do lab), o
-# binário estático do nvpn conferido pelo sha256 e as ferramentas de rede
-# das fases seguintes. O playbook NÃO roda nvpn init/start nem entra em
-# rede: isso é o exercício, feito à mão (README).
+# nostr-vpn (nvpn) em VMs do lab. Dois grupos, a mesma preparação:
+# - nostr_vpn: a 904, "nó 2" da rede real cujo admin é o desktop;
+# - nvpn_lab: 906-908, a rede só do lab (admin, membro, alvo), para os
+#   testes destrutivos. Rode com --limit para mexer só num deles.
+# Tailscale com tag:lab (auth key efêmera, do vault do lab), o binário
+# estático do nvpn conferido pelo sha256 e as ferramentas de rede das fases
+# seguintes. O playbook NÃO roda nvpn init/start nem entra em rede: isso é
+# o exercício, feito à mão (README).
 - name: nostr-vpn no lab
-  hosts: nostr_vpn
+  hosts: nostr_vpn:nvpn_lab
   become: true
   gather_facts: false
   vars_files:
@@ -158,6 +161,7 @@
       ansible.builtin.debug:
         msg: >-
           nvpn {{ nvpn_versao }} em /usr/local/bin/nvpn, sem rede configurada.
-          Antes do primeiro uso: ssh root@proxmox qm snapshot 904 antes-nvpn.
+          Antes do primeiro uso: ssh root@proxmox qm snapshot
+          {{ lab_vm_id | default('904') }} antes-nvpn.
           SSH (salta pelo Proxmox, docs/proxmox.md seção 5):
           ssh {{ ansible_host }}.
