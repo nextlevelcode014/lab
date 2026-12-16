@@ -1,0 +1,62 @@
+#!/usr/sbin/nft -f
+# Fase 4 — teste: o túnel sobrevive sem os relays Nostr e sem os nós FIPS do iris?
+#
+# Aplicar:  sudo nft -f bloqueio-relays.nft
+# Ver hits: sudo nft list table inet nvpn_teste
+# Reverter: sudo nft delete table inet nvpn_teste
+#
+# IPs resolvidos em 2026-12-08. damus e temp.iris.to estão atrás da
+# Cloudflare: o IP pode girar, e bloquear esses IPs derruba também outros
+# sites da Cloudflare enquanto a tabela existir. Antes de aplicar, confira com:
+#   getent ahosts relay.damus.io temp.iris.to
+
+# Idempotente: cria (se não existe) e apaga, para recarregar do zero.
+table inet nvpn_teste
+delete table inet nvpn_teste
+
+table inet nvpn_teste {
+	# Relays Nostr: nos.lol, offchain.pub, relay.damus.io, temp.iris.to
+	set relays4 {
+		type ipv4_addr
+		elements = { 142.132.206.70, 23.137.254.12,
+			     104.21.61.55, 172.67.206.128,
+			     104.21.79.112, 172.67.170.136 }
+	}
+	set relays6 {
+		type ipv6_addr
+		elements = { 2606:4700:3030::6815:3d37, 2606:4700:3037::ac43:ce80,
+			     2606:4700:3036::6815:4f70, 2606:4700:3037::ac43:aa88 }
+	}
+
+	# Nós FIPS do iris: fips1 e fips2 (fips2 = stun.iris.to, mesmo IP)
+	set fips4 {
+		type ipv4_addr
+		elements = { 185.18.221.211, 65.109.48.91 }
+	}
+	set fips6 {
+		type ipv6_addr
+		elements = { 2a13:2c0::6118:8c13:b538:c7e2 }
+	}
+
+	chain saida {
+		# Prioridade -10: roda antes das chains comuns (filter = 0).
+		type filter hook output priority -10; policy accept;
+
+		# reject em vez de drop: o daemon recebe erro na hora em vez de
+		# esperar timeout, e o log mostra a falha mais rápido.
+		ip  daddr @relays4 counter reject comment "relays nostr v4"
+		ip6 daddr @relays6 counter reject comment "relays nostr v6"
+		ip  daddr @fips4   counter reject comment "fips iris v4"
+		ip6 daddr @fips6   counter reject comment "fips iris v6"
+	}
+
+	chain entrada {
+		type filter hook input priority -10; policy accept;
+
+		# Pacotes de conexões que já estavam abertas antes do bloqueio.
+		ip  saddr @relays4 counter drop comment "relays nostr v4"
+		ip6 saddr @relays6 counter drop comment "relays nostr v6"
+		ip  saddr @fips4   counter drop comment "fips iris v4"
+		ip6 saddr @fips6   counter drop comment "fips iris v6"
+	}
+}

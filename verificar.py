@@ -35,6 +35,9 @@ DIRETORIOS_TERRAFORM = {"terraform", "terraform-backup", "bootstrap", "consumido
 # Arquivos que rodam na estação, fora do Terraform e do Ansible (o
 # investigador da observabilidade).
 CLIENTE = "investigacao"
+# Material de estudo feito à mão (roteiro, achados, regras de um teste):
+# nada do lab o executa, então não há o que verificar.
+ESTUDO = "estudo"
 
 
 def git(*args):
@@ -139,6 +142,8 @@ def selecionar(copia, caminhos, perfil):
         if (
             caminho.suffix == ".md" or caminho.name == ".gitignore"
             or caminho == Path("vault.yml.example")
+            or (caminho.is_relative_to(EXPERIMENTOS) and len(caminho.parts) > 3
+                and caminho.parts[2] == ESTUDO)
         ):
             continue
         if caminho == INICIO_AWS:

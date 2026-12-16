@@ -90,7 +90,11 @@ da tailnet, rode o playbook de novo para ela voltar a ele.
 
 ## Testar
 
-O roteiro do exercício é seu (Fase 2.3 em diante). Pontos de partida:
+O roteiro completo do estudo está em [estudo/roteiro-nostr-vpn.md](estudo/roteiro-nostr-vpn.md),
+e o que foi descoberto em cada fase, em [estudo/achados.md](estudo/achados.md).
+As regras do teste sem relays estão em [estudo/bloqueio-relays.nft](estudo/bloqueio-relays.nft).
+Os logs brutos ficam em `.private/`, fora do git, porque trazem IPs públicos
+e chaves dos aparelhos. Pontos de partida:
 
 1. **Entrar na rede.** Na VM, `nvpn init` e o pedido de entrada
    (join-request) para a rede do desktop; no desktop, a aprovação. Confira:
