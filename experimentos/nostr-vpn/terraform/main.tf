@@ -27,8 +27,8 @@ resource "ansible_host" "nostr_vpn" {
 # Rede nvpn só do lab, para testes destrutivos (relógio, remoção, roster
 # forjado, subnet route, exit node) sem tocar na rede real do desktop, da
 # qual a 904 é membro. A 905 é do experimento observabilidade: estas vão
-# de 906 a 908. 768 MB em vez dos 2 GB da 904: o Proxmox tinha só 3,3 GB
-# livres, e o nvpn com o Ubuntu cloud cabe nisso.
+# de 906 a 908. 768 MB em vez dos 2 GB da 904: o nvpn com o Ubuntu cloud
+# cabe nisso.
 locals {
   rede_lab = {
     "lab-nvpn-admin"  = { vm_id = 906, papel = "admin" }

@@ -659,9 +659,9 @@ regra do repo): copie `terraform/` para o repo `terraform` (ao lado de
 - token do projeto de produção, e `env = "lab"` → os labels de lá;
 - Tailscale: chave **não** efêmera e uma tag própria (`tag:coolify`) com
   grants na ACL; `tag:lab` é descartável por definição;
-- `delete_protection`, `rebuild_protection` e `prevent_destroy`, como na VPS
-  de produção, e backups da Hetzner ou do `/data/coolify`;
-- domínio de verdade na Cloudflare no lugar do `sslip.io`;
+- `delete_protection`, `rebuild_protection` e `prevent_destroy`, e backups
+  do provedor ou do `/data/coolify`;
+- domínio próprio no lugar do `sslip.io`;
 - deploy no push: a receita da seção CI/CD (runner na tailnet) dispensa o
   webhook do GitHub; numa VPS permanente, uma tag de CI própria em vez de
   `tag:lab-ci`.

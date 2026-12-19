@@ -70,11 +70,11 @@ novo entra na tabela do `README.md` da raiz.
   e o Ansible saltam pelo Proxmox (`-J root@proxmox` no `ansible.cfg`), e o
   navegador chega pela tailnet depois que o playbook a põe lá, pelo nome
   curto (`http://lab-<app>:<porta>`: `<tailnet>.ts.net` é HSTS). Nunca a `vmbr0`:
-  ela é a LAN de onde o notebook estiver.
+  ela é a LAN física do host, e o lab não entra nela.
 - DNS da VM por TLS, Quad9 primeiro e Cloudflare de reserva, e
-  `--accept-dns=false` no Tailscale (a rede de casa já bloqueou o Quad9
-  inteiro, e o DNS da tailnet aponta para o AdGuard do Pi, fora do alcance
-  do `tag:lab`). Experimento novo copia as
+  `--accept-dns=false` no Tailscale (dois provedores porque uma rede pode
+  bloquear um deles inteiro, e o DNS da tailnet não é alcançável por
+  `tag:lab`). Experimento novo copia as
   duas tasks do playbook do `audiobookshelf`.
 - A imagem do Ubuntu e o snippet são colocados à mão, como root
   (`docs/proxmox.md`): o token do lab não tem permissão para isso, de

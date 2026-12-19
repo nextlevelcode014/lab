@@ -1,8 +1,8 @@
 # Proxmox: pool, usuário e token do lab
 
 O lab cria VMs com o usuário `lab@pve`, que só tem permissão no pool `lab`.
-Um `terraform destroy` errado aqui não enxerga os containers da produção
-(200–299), que ficam fora do pool.
+Um `terraform destroy` errado aqui não enxerga os guests da produção, que
+ficam fora do pool.
 
 Tudo abaixo roda **uma vez**, como `root` no Proxmox. Não dá para automatizar
 pelo próprio lab: são justamente as permissões que o token do lab não pode
@@ -94,8 +94,8 @@ curl -sk -H 'Authorization: PVEAPIToken=lab@pve!terraform=<segredo>' \
   'https://proxmox.<tailnet>.ts.net:8006/api2/json/cluster/resources?type=vm'
 ```
 
-Tem que voltar `{"data":[]}`: o token não vê `caddy`, `forgejo`,
-`vaultwarden` nem `pi-lab`.
+Tem que voltar `{"data":[]}`: o token não vê nenhum guest fora do pool
+`lab`.
 
 ## 3. Snippets no storage `local`
 

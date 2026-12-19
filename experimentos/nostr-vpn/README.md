@@ -121,7 +121,7 @@ a 904, e nenhuma das três entra na rede real.
 
 A 905 é do experimento [observabilidade](../observabilidade/README.md), por
 isso a faixa começa em 906. Cada VM tem **768 MB**, não os 2 GB da 904: o
-Proxmox tinha 3,3 GB livres quando elas foram criadas. Confira a RAM antes
+nvpn com o Ubuntu cloud cabe nisso. Confira a RAM livre antes
 de recriar (`ssh root@proxmox free -m`, coluna `available`).
 
 O IP nvpn (`10.44.x.x`) **não** é fixo: sai da chave do aparelho e da rede.

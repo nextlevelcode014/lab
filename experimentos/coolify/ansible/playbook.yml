@@ -34,10 +34,9 @@
         lab_cloud_init.rc not in [0, 2]
         or (lab_cloud_init.stdout | from_json).errors | length > 0
 
-    # DNS por TLS (porta 853): Quad9 primeiro e Cloudflare de reserva. A
-    # rede de casa já bloqueou o Quad9 inteiro (53, 853 e 443) e deixou a
-    # Cloudflare passar; o resolved troca de servidor sozinho quando um
-    # falha. Cifrado, a rede também não vê o que o lab consulta.
+    # DNS por TLS (porta 853): Quad9 primeiro e Cloudflare de reserva. Uma
+    # rede pode bloquear um provedor inteiro (53, 853 e 443); o resolved
+    # troca de servidor sozinho quando um falha. Cifrado, a rede também não vê o que o lab consulta.
     #
     # Os servidores vão no link eth0, com o nome para validar o certificado
     # (#dns.quad9.net). O cloud-init já põe o Quad9 ali, mas sem nome, e o
@@ -92,9 +91,8 @@
     - role: artis3n.tailscale.machine
       vars:
         tailscale_authkey: "{{ vault_tailscale_authkey }}"
-        # --accept-dns=false: o DNS da tailnet aponta primeiro para o AdGuard
-        # do Pi, que a ACL não deixa o tag:lab alcançar; a VM fica no DNS
-        # por TLS acima.
+        # --accept-dns=false: o DNS da tailnet não é alcançável pelo tag:lab
+        # (ACL); a VM fica no DNS por TLS acima.
         tailscale_args: "--ssh --accept-dns=false --hostname={{ inventory_hostname }}"
 
   tasks:

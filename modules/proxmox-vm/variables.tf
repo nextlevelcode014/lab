@@ -49,7 +49,7 @@ variable "datastore_id" {
 }
 
 # A vmbr2 é a única bridge em que o lab@pve tem permissão (docs/proxmox.md):
-# outra falha no apply. A vmbr0 poria a VM na LAN de onde o notebook estiver.
+# outra falha no apply. A vmbr0 poria a VM na LAN física do host.
 variable "bridge" {
   type    = string
   default = "vmbr2"

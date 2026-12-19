@@ -3,7 +3,8 @@
 PaaS self-hosted (alternativa ao Heroku/Vercel): aponta um repositório Git e
 ele faz build, container, proxy e TLS. Fica **fora** da stack de produção:
 o estado dele mora no Postgres próprio e ele quer ser dono das portas 80/443,
-o que briga com o Caddy e com o fluxo Git + Ansible. Aqui é só para conhecer.
+o que briga com um proxy reverso que já ocupe essas portas e com o fluxo
+Git + Ansible. Aqui é só para conhecer.
 
 Roda numa **VM** (900, `lab-coolify`), não em LXC: Docker em LXC precisa de
 `keyctl`, que só o `root@pam` liga, e o token do lab não tem isso.
