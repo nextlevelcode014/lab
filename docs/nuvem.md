@@ -8,6 +8,12 @@ Esquecer uma instância ligada é o erro mais caro deste repo. Antes do
 - **AWS:** uma conta separada (AWS Organizations) ou, no mínimo, um usuário
   IAM só do lab: o `lab-terraform`, criado pelo
   [`bootstrap/aws.sh`](../bootstrap/aws.sh) (abaixo).
+  **Conta no Free plan (créditos de boas-vindas): nada de Organizations nem
+  Control Tower.** Entrar num deles faz o upgrade automático para o plano pago,
+  e os créditos vencem na hora. Nessa conta, fique só com o usuário IAM. O
+  Free plan dura 6 meses ou até o crédito acabar; no fim a conta fecha, e há
+  90 dias para fazer o upgrade antes de a AWS apagar os recursos. A data de
+  fim é o contador *Days remaining* do console de Billing.
 - **Google:** um projeto `nlc-lab`, só para isto.
 
 Assim apagar tudo é apagar a conta ou o projeto, e o custo fica isolado.
