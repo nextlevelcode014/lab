@@ -4,7 +4,7 @@
 # README, "Recriar do zero e restaurar".
 #
 #   ansible-playbook restore-instancia.yml
-#   ansible-playbook restore-instancia.yml -e borg_archive=lab-coolify-hetzner-2026-10-11T21:18
+#   ansible-playbook restore-instancia.yml -e borg_archive=<arquivo>
 #
 # Por padrão usa o último arquivo do borg e, dentro dele, o dump mais novo do
 # coolify-db. Recusa rodar numa instância que já tem usuário: o pg_restore

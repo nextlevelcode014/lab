@@ -63,7 +63,7 @@ e hash fixos no `requirements.txt`. A imagem é construída na VM.
   ```
 
   Acrescente `vault_observabilidade_grafana_senha: "<senha com 12+ caracteres>"`
-  e guarde a mesma senha no Vaultwarden. Confira:
+  e guarde a mesma senha no gerenciador de senhas. Confira:
   `ansible-vault view vault.yml | grep -c vault_observabilidade_grafana_senha`
   responde `1`. Sem ela, o playbook para no primeiro passo e diz o que falta.
 - **Token do Claude do investigador no vault do lab** (etapa 3.2). Manual

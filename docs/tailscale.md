@@ -22,7 +22,7 @@ O console exige login; não há como gerar pela CLI sem outro token de API.
    no "Bring Tailscale Up" até alguém clicar **Approve** em *Machines*. Não
    abre nada a mais: a chave só cria nó com `tag:lab`, e a ACL não deixa o
    lab alcançar a infra.
-3. Guarde no Vaultwarden como "Tailscale auth key — lab".
+3. Guarde no gerenciador de senhas como "Tailscale auth key — lab".
 
 ## Vault do lab
 
@@ -31,7 +31,7 @@ A chave vai no `vault.yml` da raiz do lab (cifrado, fora do git; template em
 vazar uma não abre a outra.
 
 ```bash
-cd ~/Work/dev/lab
+cd <raiz do clone do lab>
 ansible-vault create vault.yml
 ```
 

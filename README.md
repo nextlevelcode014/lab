@@ -40,9 +40,8 @@ O [contrato comum de risco e evidências](https://forge.nextlevelcode.pro/nextle
 define como registrar a reprodução, o código testado e os limites de um ensaio.
 Mudanças passam por branch, PR e squash merge manual pelo responsável.
 
-O andamento do roadmap aprovado é acompanhado no `PLAN.md` local do `infra`,
-mantido fora do Git por orientação do responsável. As regras necessárias
-para trabalhar neste repositório estão nos arquivos versionados acima.
+O andamento fica fora do Git. As regras necessárias para trabalhar neste
+repositório estão nos arquivos versionados acima.
 
 ## Experimentos
 

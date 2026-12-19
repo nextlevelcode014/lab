@@ -18,7 +18,7 @@ versões do bucket.
    tópicos anteriores deixaram:
 
    ```bash
-   cd ~/Work/dev/lab
+   cd <raiz do clone do lab>
    find experimentos -name '*.tfstate*' -not -path '*/.terraform/*'
    find experimentos -name '*.tfstate*' -not -path '*/.terraform/*' -exec grep -l '"secret"' {} +
    git status --short --ignored experimentos/roadmap-terraform/

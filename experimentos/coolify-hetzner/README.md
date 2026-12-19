@@ -5,7 +5,7 @@ descartável da Hetzner (cx23, fsn1, Ubuntu 26.04), com IP público de verdade:
 dá para testar deploy de um site com TLS como seria em produção, e a config
 fica pronta para virar uma VPS paga só para o Coolify.
 
-**Encerrado em 2026-10-12** (seção "Destruir"): nada deste experimento
+**Encerrado** (seção "Destruir"): nada deste experimento
 está no ar. Para refazer, comece em "Antes, uma vez".
 
 Como a VPS fica exposta:
@@ -26,7 +26,7 @@ adiantaria. O servidor já nasce com ele (`firewall_ids`), sem janela aberta.
 1. **Projeto e token na Hetzner** (no navegador: a API não cria projeto nem
    token). <https://console.hetzner.cloud> → **New project** `lab` → dentro
    dele, **Security → API tokens → Generate API token**, *Read & Write*.
-   Guarde no Vaultwarden como "Hetzner API token — lab".
+   Guarde no gerenciador de senhas como "Hetzner API token — lab".
    Confira: o token aparece em *API tokens* do projeto **lab**, não no da
    produção. Um token só enxerga o projeto onde nasceu; é isso que impede o
    lab de ver a VPS de produção.
@@ -284,7 +284,7 @@ backup. Guarde-o à parte, com a versão do Coolify (o restore pede a mesma):
 ssh lab@lab-coolify-hetzner.<tailnet>.ts.net sudo grep '^APP_KEY=' /data/coolify/source/.env | wl-copy
 ```
 
-Cole no Vaultwarden como "Coolify lab-coolify-hetzner — APP_KEY". O pipe
+Cole no gerenciador de senhas como "Coolify lab-coolify-hetzner — APP_KEY". O pipe
 para o clipboard é para a chave não aparecer na tela nem no histórico.
 
 Confira: a execução aparece como `success`, e o arquivo está em
@@ -375,7 +375,7 @@ O repo e a chave são criados na interface da BorgBase, que pede login.
    `lab-coolify-hetzner`, região **EU**, *Alert*: **1 dia** sem backup →
    e-mail. Esse alerta é o que avisa se o backup parar sem erro visível.
    Copie a **Repository URL** (`ssh://...@....repo.borgbase.com/./repo`).
-2. Gere a passphrase no Vaultwarden ("BorgBase — lab-coolify-hetzner") e
+2. Gere a passphrase no gerenciador de senhas ("BorgBase — lab-coolify-hetzner") e
    ponha as duas no vault do lab:
 
    ```bash
@@ -400,7 +400,7 @@ O repo e a chave são criados na interface da BorgBase, que pede login.
    ssh lab@lab-coolify-hetzner.<tailnet>.ts.net sudo borg-coolify key export :: - | wl-copy
    ```
 
-   Cole a chave exportada no Vaultwarden, junto da passphrase. Com
+   Cole a chave exportada no gerenciador de senhas, junto da passphrase. Com
    `repokey`, ela já fica dentro do repo, e a cópia é para o caso de o repo
    corromper.
 4. Primeiro backup, sem esperar o timer:
@@ -429,7 +429,7 @@ No lab, com poucos MB, não precisa.
 
 ## Recriar do zero e restaurar
 
-Testado em 2026-10-11: `destroy` da VPS, VPS nova e tudo de volta, menos o
+Testado: `destroy` da VPS, VPS nova e tudo de volta, menos o
 site do GitHub App (que já tinha sido apagado). Refeito em 2026-10-12
 seguindo só este README, que foi corrigido onde faltava passo. A ordem importa. Os passos
 "à mão" pedem navegador ou um segredo que você digita.
@@ -460,7 +460,7 @@ seguindo só este README, que foi corrigido onde faltava passo. A ordem importa.
    restaurada, o `backups/` começa vazio (o restore não traz os dumps
    antigos para o disco): sem o passo 1, o arquivo sai sem nada para
    restaurar, e o borg não reclama.
-3. Confira que o `APP_KEY` e a versão do Coolify estão no Vaultwarden. O
+3. Confira que o `APP_KEY` e a versão do Coolify estão no gerenciador de senhas. O
    borg também tem o `APP_KEY` (o `.env` inteiro), mas sem a passphrase do
    borg não há como chegar nele.
 
@@ -540,7 +540,7 @@ verde, e as telas de um app e do S3 abrem.
    Ele tira do borg o tar mais novo daquele volume, para os containers que
    o usam, troca o conteúdo e sobe de novo. O nome do volume volta igual
    ao de antes (o UUID do serviço vem do `coolify-db`); no Uptime Kuma do
-   teste, `9hf5hfr3fz9ma5r3pui1kutv_uptime-kuma-data`. Passe o mesmo
+   teste, `<uuid>_uptime-kuma-data`. Passe o mesmo
    arquivo do restore da instância: sem `-e borg_archive`, vale o último
    do borg, e depois do primeiro timer (01:30) esse é da VPS nova, sem o
    tar.
@@ -632,12 +632,12 @@ dão *AccessDenied*), e isso é ela funcionando.
 6. **BorgBase:** <https://www.borgbase.com> → *Account → SSH keys* → apague
    as `borg@lab-coolify-hetzner` (uma por VPS que existiu). O repo:
    - **se ficar** (testes futuros): mantenha `vault_borg_*` no vault e a
-     passphrase e a chave exportada no Vaultwarden. Sem elas, os arquivos
+     passphrase e a chave exportada no gerenciador de senhas. Sem elas, os arquivos
      viram lixo cifrado. A próxima VPS só precisa de chave nova, sem
      `init`;
    - **se for apagado:** *Repositories* → `lab-coolify-hetzner` → *Delete*,
-     e então tire `vault_borg_*` do vault e a passphrase do Vaultwarden.
-7. **Vaultwarden:** "Coolify lab-coolify-hetzner — APP_KEY" pode ir. Sem o
+     e então tire `vault_borg_*` do vault e a passphrase do gerenciador de senhas.
+7. **Gerenciador de senhas:** "Coolify lab-coolify-hetzner — APP_KEY" pode ir. Sem o
    bucket, não sobra backup da instância que precise dela (o `.env` dentro
    do borg tem a mesma chave).
 

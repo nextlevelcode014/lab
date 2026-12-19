@@ -14,7 +14,7 @@ Esquecer uma instância ligada é o erro mais caro deste repo. Antes do
   Free plan dura 6 meses ou até o crédito acabar; no fim a conta fecha, e há
   90 dias para fazer o upgrade antes de a AWS apagar os recursos. A data de
   fim é o contador *Days remaining* do console de Billing.
-- **Google:** um projeto `nlc-lab`, só para isto.
+- **Google:** um projeto só para o lab (`<projeto-lab>`).
 
 Assim apagar tudo é apagar a conta ou o projeto, e o custo fica isolado.
 
@@ -54,7 +54,7 @@ isso é feito à mão, uma vez.
    ```
 
    Na primeira vez, ele imprime a chave do `lab-terraform` (access key e
-   secret). Ela aparece uma vez só: guarde no Vaultwarden como "AWS —
+   secret). Ela aparece uma vez só: guarde no gerenciador de senhas como "AWS —
    lab-terraform".
 3. Na sua máquina:
 

@@ -116,9 +116,8 @@ Siga o [contrato de risco e evidências do infra](https://forge.nextlevelcode.pr
 na revisão identificada pelo link. Não copie suas regras para este repositório.
 Os critérios de uso de `grill-me`, `engineering:debug` e
 `engineering:code-review` estão na seção “Uso das skills” desse contrato.
-O roadmap aprovado fica no `PLAN.md` local e não rastreado do `infra`; ele
-acompanha o andamento, enquanto o contrato e as instruções essenciais estão
-versionados. A falta dessa cópia local não dispensa as regras versionadas.
+O andamento fica fora do Git; o contrato e as instruções essenciais estão
+versionados, e são eles que valem.
 
 Explique o objetivo e como verificar antes de editar. Use branch e PR no
 Forgejo, com `comecar` e `entregar`; o responsável faz o squash merge

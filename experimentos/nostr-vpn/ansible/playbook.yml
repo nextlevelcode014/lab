@@ -1,6 +1,6 @@
 ---
 # nostr-vpn (nvpn) em VMs do lab. Dois grupos, a mesma preparação:
-# - nostr_vpn: a 904, "nó 2" da rede real cujo admin é o desktop;
+# - nostr_vpn: a 904, "nó 2" da rede real cujo admin é a estação;
 # - nvpn_lab: 906-908, a rede só do lab (admin, membro, alvo), para os
 #   testes destrutivos. Rode com --limit para mexer só num deles.
 # Tailscale com tag:lab (auth key efêmera, do vault do lab), o binário

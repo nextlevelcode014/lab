@@ -73,7 +73,7 @@ qualquer `*.ts.net`, e o app só fala HTTP.
    minutos no celular e abra o mesmo livro no navegador. Confira: o
    navegador continua de onde o celular parou.
 
-4. **Backup e volta.** É o que decide se ele vai para a produção. No
+4. **Backup e volta.** É o que decide se ele é adotado. No
    painel: *Settings → Backups → Run Backup*. Traga o arquivo para fora da
    VM:
 

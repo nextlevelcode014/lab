@@ -1,7 +1,7 @@
 # nostr-vpn
 
 Segundo nó de uma rede [nostr-vpn](https://github.com/mmalmi/nostr-vpn)
-(`nvpn`): o desktop é o admin, esta VM pede para entrar. Serve para testar
+(`nvpn`): uma estação é o admin, esta VM pede para entrar. Serve para testar
 o join-request, a aprovação e o ping entre os dois, e depois a convivência
 com o Tailscale na mesma máquina.
 
@@ -97,9 +97,9 @@ Os logs brutos ficam em `.private/`, fora do git, porque trazem IPs públicos
 e chaves dos aparelhos. Pontos de partida:
 
 1. **Entrar na rede.** Na VM, `nvpn init` e o pedido de entrada
-   (join-request) para a rede do desktop; no desktop, a aprovação. Confira:
+   (join-request) para a rede da estação; na estação, a aprovação. Confira:
    os dois lados listam o outro como peer.
-2. **Ping.** Do desktop para o IP da VM na rede nvpn, e o contrário.
+2. **Ping.** Da estação para o IP da VM na rede nvpn, e o contrário.
    Confira com `sudo tcpdump -ni any udp port 51820 or udp port 3478` na
    VM: o tráfego sai pelo NAT da `vmbr2`.
 3. **Desempenho.** `iperf3 -s` de um lado, `iperf3 -c <ip nvpn>` do outro.
@@ -110,7 +110,7 @@ e chaves dos aparelhos. Pontos de partida:
 
 Rede nvpn com admin próprio, para os testes que estragam uma rede:
 relógio adiantado ou atrasado, remoção de aparelho, roster forjado com
-`nak`, subnet route e exit node. Ela **não** inclui o desktop, o celular nem
+`nak`, subnet route e exit node. Ela **não** inclui a estação, o celular nem
 a 904, e nenhuma das três entra na rede real.
 
 | VM | VMID | IP na `vmbr2` | Papel |
@@ -309,6 +309,6 @@ ssh-keygen -R 10.60.0.104   # a VM recriada volta no mesmo IP, com host key nova
 
 Este `destroy` apaga **as quatro VMs** (904 e a rede do lab, 906–908), os
 discos e os snapshots delas. Para tirar só a rede do lab, use a seção
-anterior. Os nós somem da tailnet sozinhos (efêmeros) em alguns minutos. No
-desktop, remova a 904 da rede nvpn (o peer dela continua lá até você
+anterior. Os nós somem da tailnet sozinhos (efêmeros) em alguns minutos. Na
+estação, remova a 904 da rede nvpn (o peer dela continua lá até você
 tirá-lo).
