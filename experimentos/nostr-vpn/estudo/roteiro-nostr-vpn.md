@@ -1,6 +1,6 @@
 # Roteiro de estudo: Nostr e nostr-vpn
 
-Objetivo: entender o protocolo Nostr e como o nostr-vpn o usa para montar uma rede mesh, **sem tocar na produção** (Pi 5 e Tailscale continuam como estão).
+Objetivo: entender o protocolo Nostr e como o nostr-vpn o usa para montar uma rede mesh, **sem tocar na produção** (a produção e o Tailscale continuam como estão).
 
 - Repositório: <https://github.com/mmalmi/nostr-vpn> (espelho do git.iris.to)
 - Protocolo: `docs/protocol.md` no repositório
@@ -14,13 +14,13 @@ Objetivo: entender o protocolo Nostr e como o nostr-vpn o usa para montar uma re
 
 | Máquina | Papel no teste | Observação |
 |---|---|---|
-| VM no Proxmox (Debian ou a VM `nixos`) | Nó 1 / admin da rede | Prefira **VM** a LXC: o VPN precisa de `/dev/net/tun` |
-| Segunda VM no Proxmox | Nó 2 | Mesma LAN de casa (192.168.50.0/24) |
-| Celular Android | Nó 3, em outra rede (4G) | Testa NAT de verdade |
+| VM do lab no Proxmox | Nó 1 / admin da rede | Prefira **VM** a LXC: o VPN precisa de `/dev/net/tun` |
+| Segunda VM do lab | Nó 2 | Mesma rede do nó 1 |
+| Celular Android | Nó 3, em rede celular | Testa NAT de verdade |
 | VPS | Nó 4 (opcional) | IP público, bom para comparar com conexão direta |
-| Pi 5 | **Fora do teste** | Produção. No máximo no final, e só depois de tudo validado |
+| Produção | **Fora do teste** | Nenhuma máquina de produção entra no estudo |
 
-> **Setup real (diferente do plano acima):** o desktop (Arch, GUI) é o admin da rede; a VM 904 `lab-nostr-vpn` (`10.60.0.104`, snapshot `antes-nvpn`) é o membro que faz o papel de "VM 2"; o celular Android no 4G é o nó 3. Onde o roteiro diz "VM 1", leia "desktop".
+> **Setup real (diferente do plano acima):** admin: uma estação com GUI; membro: a VM 904 `lab-nostr-vpn` (`10.60.0.104`, snapshot `antes-nvpn`), no papel de "VM 2"; nó móvel: celular Android em rede celular. Onde o roteiro diz "VM 1", leia "estação admin" (ou "desktop", nos achados).
 
 > Dica: tire um snapshot de cada VM antes de começar (`qm snapshot <vmid> antes-nvpn`). Se algo der errado, é só voltar.
 
@@ -40,7 +40,7 @@ Meta: ver com os próprios olhos o que é uma chave, um evento e um relay.
    - [x] Gerar um par de chaves: `nak key generate`
    - [x] Ver a chave pública: `nak key public <chave-privada-hex>`
    - [x] Publicar um evento de teste num relay público:
-     `nak event --sec <chave-privada> -c "teste do Marcelo" wss://relay.damus.io`
+     `nak event --sec <chave-privada> -c "evento de teste" wss://relay.damus.io`
    - [x] Buscar o evento de volta: `nak req -a <pubkey-hex> -l 5 wss://relay.damus.io`
    - [x] Observar o JSON: o relay só guardou e repassou, a assinatura é sua.
 
@@ -88,7 +88,7 @@ Meta: confirmar na prática o que a documentação diz.
    - [x] Ler o JSON: quais chaves de dispositivo e de admin aparecem? — kind 30388, tags `member`/`admin`/`alias`. (achados: *O roster por dentro*)
 
 2. **O que passa pelos relays e o que não passa**
-   - [x] Com `tcpdump` ou Wireshark, capturar o tráfego da VM 1 durante um `ping` e um download grande. — feito; só o `ping` ficou registrado nos achados. (achados: *A minha rede tem CGNAT*)
+   - [x] Com `tcpdump` ou Wireshark, capturar o tráfego da VM 1 durante um `ping` e um download grande. — feito; só o `ping` ficou registrado nos achados. (achados: *Hole punching atrás de CGNAT*)
    - [x] Confirmar: o tráfego da rede privada **não** passa pelo relay (só eventos de descoberta).
    - [x] Identificar o tráfego UDP do FIPS entre os nós. — porta efêmera, não a `51820`.
 
@@ -102,15 +102,15 @@ Meta: confirmar na prática o que a documentação diz.
 
 ## Fase 4 — NAT traversal (a parte mais interessante)
 
-Sua rede tem **double NAT** (roteador do provedor → roteador de casa), então é um ótimo caso de teste.
+O teste vale mais com os dois lados atrás de NAT, que é o caso difícil para conexão direta.
 
-- [x] Adicionar o celular Android usando 4G (fora de casa, ou com Wi-Fi desligado). (achados: *NAT traversal: celular no 4G*)
+- [x] Adicionar o celular Android em rede celular (com o Wi-Fi desligado). (achados: *NAT traversal: celular no 4G*)
 - [x] Conexão direta ou via vizinho FIPS? Descobrir como o nvpn mostra isso (status/diagnóstico). — direto por UDP; `nvpn status` mostra `udp <IP>:<porta>` ou `via mesh`.
-- [~] Testar com e sem UPnP/NAT-PMP ligado no roteador de casa e comparar. — o roteador não oferece UPnP/NAT-PMP/PCP e o NAT que manda é o CGNAT do provedor. (achados: *A minha rede tem CGNAT*)
-- [ ] Adicionar a VPS e ver se os nós de casa conseguem conexão direta com ela. (opcional)
+- [~] Testar com e sem UPnP/NAT-PMP ligado no roteador e comparar. — não se aplica atrás de CGNAT: o NAT que manda é o da operadora. (achados: *Hole punching atrás de CGNAT*)
+- [ ] Adicionar a VPS e ver se os nós atrás de CGNAT conseguem conexão direta com ela. (opcional)
 - [x] Desligar o relay próprio / bloquear relays públicos: os nós já conectados continuam se falando? — bloqueados os relays públicos e o iris: túnel aberto sobrevive, túnel novo não sobe. (achados: *Sem relays e sem iris*)
-- [~] Confirmar por que os contadores IPv6 do bloqueio ficaram zerados (suspeita: falta rota IPv6 nesta rede). — descartado: não muda a conclusão do teste.
-- [x] Comparação com o Tailscale no mesmo cenário (abaixo). — Tailscale começa pelo DERP São Paulo e sobe para direto em ~1 min.
+- [~] Confirmar por que os contadores IPv6 do bloqueio ficaram zerados (causa não confirmada). — descartado: não muda a conclusão do teste.
+- [x] Comparação com o Tailscale no mesmo cenário (abaixo). — Tailscale começa pelo relay DERP regional e sobe para direto em ~1 min.
 - [ ] Repetir a troca Wi-Fi → 4G no celular com o Tailscale (o nvpn não se recuperou sozinho).
 
 **Para comparar com o Tailscale:** rodar `tailscale ping <nó>` e `tailscale netcheck` nas mesmas máquinas e anotar se ele usa conexão direta ou DERP no mesmo cenário.
@@ -120,7 +120,7 @@ Sua rede tem **double NAT** (roteador do provedor → roteador de casa), então 
 ## Fase 5 — Medir e comparar
 
 - [x] `iperf3` entre VM 1 e VM 2 por três caminhos: LAN direta, Tailscale, nvpn. — feito entre as VMs 907 e 908 do lab; o Tailscale ficou de fora porque a ACL não deixa `tag:lab` falar com `tag:lab`. (achados: *Desempenho (Fase 5)*)
-- [~] Mesmo teste com o celular ou a VPS (caminho pela internet). — feito entre o desktop (Wi-Fi fora de casa) e a VM 904 (casa, atrás do CGNAT), sem o celular e sem a VPS.
+- [~] Mesmo teste com o celular ou a VPS (caminho pela internet). — feito entre o desktop (em rede Wi-Fi compartilhada, outra rede) e a VM 904 (atrás de CGNAT), sem o celular e sem a VPS.
 - [x] Anotar latência (`ping`) e uso de CPU (`htop`) durante os testes. — CPU por `/proc/stat` e por processo (`nvpn`, `tailscaled`).
 
 Valores em Mbit/s, ida / volta (`iperf3 -R`). Detalhes e ressalvas em `achados.md`.
@@ -128,7 +128,7 @@ Valores em Mbit/s, ida / volta (`iperf3 -R`). Detalhes e ressalvas em `achados.m
 | Cenário | LAN direta | Tailscale | nvpn |
 |---|---|---|---|
 | VM 907 ↔ VM 908, mesmo Proxmox (throughput) | ~16 500 / 16 000 | — (ACL) | ~2 300 / 2 300 |
-| Desktop (fora de casa) ↔ VM 904 (casa) (throughput) | — | 1 / 6 (via DERP São Paulo) | 101–133 / 8–47 (direto) |
+| Desktop (outra rede) ↔ VM 904 (atrás de CGNAT) (throughput) | — | 1 / 6 (via relay DERP regional) | 101–133 / 8–47 (direto) |
 | Latência média, lab | 0,44 ms | — | 1,3 ms |
 | Latência média, internet | — | 120 ms (DERP) | 22–43 ms |
 | CPU durante o teste | ~50% (2 cores, só o iperf3) | ~10% do `tailscaled` | lab: ~1,5 core do `nvpn` em cada VM; internet: ~0,4 core |
@@ -145,34 +145,17 @@ Valores em Mbit/s, ida / volta (`iperf3 -R`). Detalhes e ressalvas em `achados.m
 
 ---
 
-## Fase 7 — Fechamento
+## Candidatas a issue no upstream
 
-> **Plano combinado em 2026-12-09 (não iniciado; fazer com tempo livre).**
-> Ordem: 1) lista do que falhou → issues; 2) nvpn × Tailscale; 3) post;
-> 4) limpeza por último (as VMs podem ser úteis para conferir algo do post).
->
-> - **Issues candidatas** (procurar duplicatas no GitHub antes; textos em
->   inglês; quem publica é você): subnet route anunciada mas não usada pelo
->   membro; kill switch sem exceção para a LAN; `repair-network` não remove a
->   regra de drop; proxy DNS do nvpn não atende DoT (`DNSOverTLS=yes` quebra a
->   resolução); `nvpn set` falha logo após `start`; celular Wi-Fi→4G não se
->   recupera.
-> - **nvpn × Tailscale:** rascunho a partir dos achados (servidor central,
->   privacidade, metadados nos relays, desempenho, maturidade, celular); a
->   conclusão é sua.
-> - **Post:** achados.md → rascunho com a marca NextLevelCode; revisar dado
->   pessoal (IPs de casa, nome da tailnet, npubs dos aparelhos).
-> - **Limpeza:** VMs 906–908 (e 904, issue #37 do lab) pelo Terraform do
->   `lab`, com branch e PR; decidir se o nvpn fica no desktop e no celular.
-> - **Perguntas em aberto para começar:** você publica as issues ou só quer os
->   textos? Onde fica o blog e em que idioma sai o post? O nvpn continua no
->   desktop/celular?
+O que falhou na 4.1.27 (detalhes em `achados.md`); procurar duplicatas no
+repositório antes de abrir:
 
-- [ ] Responder: **em que cenário eu usaria o nvpn em vez do Tailscale/Headscale?**
-- [ ] Listar o que não funcionou ou não ficou claro (bom material para abrir issue no projeto).
-- [ ] Apagar ou reverter as VMs de teste (snapshots).
-- [ ] Transformar as anotações num post para o blog da NextLevelCode
-  (ex.: "Testei uma alternativa ao Tailscale sem servidor central").
+- subnet route anunciada mas não usada pelo membro;
+- kill switch sem exceção para a LAN;
+- `repair-network` não remove a regra de drop do kill switch;
+- proxy DNS do nvpn não atende DoT (`DNSOverTLS=yes` quebra a resolução);
+- `nvpn set` falha logo após `start`;
+- celular na troca Wi-Fi → rede celular não se recupera sozinho.
 
 ---
 
@@ -189,5 +172,5 @@ Valores em Mbit/s, ida / volta (`iperf3 -R`). Detalhes e ressalvas em `achados.m
 | **FIPS** | Camada que realmente carrega o tráfego da rede (o "túnel") |
 | **NAT traversal** | Técnicas para dois aparelhos atrás de NAT se conectarem direto |
 | **STUN** | Serviço que diz ao aparelho qual é o IP/porta público dele |
-| **Double NAT** | Dois roteadores fazendo NAT em sequência (seu caso: provedor → roteador de casa) |
+| **Double NAT** | Dois roteadores fazendo NAT em sequência (ex.: CGNAT da operadora → roteador local) |
 | **Exit node** | Nó que serve de saída para a internet |

@@ -1,13 +1,26 @@
 #!/usr/bin/env python3
-"""Confere fixtures contra metadados sanitizados dos três alvos, sem copiar segredos."""
+"""Confere fixtures contra metadados sanitizados dos alvos, sem copiar segredos.
+
+Uso: conferir-auditoria.py <perfis.json>
+
+O mapa de alvos fica fora do git (ex.: .private/producao/perfis.json), no
+formato {"<rotulo>": "timer" | "oneshot"}. Para cada rótulo, lê
+<rotulo>-metadados.json no mesmo diretório do mapa.
+"""
 import hashlib
 import json
+import sys
 from pathlib import Path
 
+if len(sys.argv) != 2:
+    sys.exit('uso: conferir-auditoria.py <perfis.json>')
 root = Path(__file__).resolve().parents[1]
-profiles = {'caddy': 'timer', 'forgejo': 'oneshot', 'vaultwarden': 'oneshot'}
+profiles_path = Path(sys.argv[1]).resolve()
+profiles = json.loads(profiles_path.read_text())
+assert isinstance(profiles, dict) and profiles, 'mapa de perfis vazio ou inválido'
+assert set(profiles.values()) <= {'timer', 'oneshot'}, 'perfil desconhecido no mapa'
 for host, profile in profiles.items():
-    audit = json.loads((root / '.private/producao' / (host + '-metadados.json')).read_text())
+    audit = json.loads((profiles_path.parent / (host + '-metadados.json')).read_text())
     files = audit['files']
     assert audit['accept_dns'] is False, host + ': preferência DNS mudou'
     assert json.loads(audit['docker']['dns']) == ['172.17.0.1'], host + ': DNS Docker mudou'

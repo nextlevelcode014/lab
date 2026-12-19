@@ -1,11 +1,10 @@
-# Achados do estudo do nostr-vpn (material para o post)
+# Achados do estudo do nostr-vpn
 
 Anotações conforme o roteiro avança. Versão testada: **nvpn 4.1.27**
 (FIPS core 0.4.134), em 2026-12-08.
 
-> Versão pública: os IPs públicos, o ID da rede real e o nome do desktop
-> foram trocados por marcadores (`<IP do 4G>`, `xxxx-xxxx`…). Os logs brutos
-> ficam em `../.private/`, fora do git. Antes de virar post, revise de novo.
+> IPs públicos e da rede nvpn, IDs de rede e nomes de aparelho aparecem
+> como marcadores (`<IP do 4G>`, `<IP nvpn>`, `<ID da rede>`, `xxxx-xxxx`…).
 
 ## Instalação (Arch)
 
@@ -86,7 +85,7 @@ Anotações conforme o roteiro avança. Versão testada: **nvpn 4.1.27**
 - App Android 4.1.27 (APK de 42 MB; a 4.1.24 tinha 109 MB). Entrou na rede e
   fechou **conexão direta por UDP** com o desktop e com a VM: `udp <IP do 4G>`
   no `nvpn status`, sem passar pelos nós do iris.
-- **CGNAT de casa ↔ 4G**, o pior caso, e ainda assim direto: ~50 ms do
+- **CGNAT ↔ rede celular**, o pior caso, e ainda assim direto: ~50 ms do
   desktop e ~46 ms da VM até o celular.
 - Assimetria resolvida: o ping do desktop/VM → celular funcionava, mas o do
   **Termux** → desktop/VM não. Motivo: o Termux estava **fora da VPN**
@@ -106,7 +105,7 @@ Anotações conforme o roteiro avança. Versão testada: **nvpn 4.1.27**
   celular, não.
 
 - **Troca de Wi-Fi para 4G não se recupera sozinha.** Com o celular no Wi-Fi
-  de casa, o caminho era direto pela LAN (`udp 192.168.18.x:51820`). Desliguei
+  da mesma LAN, o caminho era direto pela LAN (`udp 192.168.18.x:51820`). Desliguei
   o Wi-Fi: o desktop marcou o caminho como `stale` depois de 30 s
   (`link-dead timeout`), tentou de novo o hole punching e recebeu
   `signal timeout waiting for answer`, porque o celular não respondia à
@@ -116,11 +115,11 @@ Anotações conforme o roteiro avança. Versão testada: **nvpn 4.1.27**
   (`udp <IP do 4G>`, ~70 ms). O Tailscale troca de rede (roaming) sem
   intervenção: comparar na mesma situação.
 
-### Comparação com o Tailscale, no mesmo cenário (4G ↔ CGNAT de casa)
+### Comparação com o Tailscale, no mesmo cenário (rede celular ↔ CGNAT)
 
 | | nvpn | Tailscale |
 |---|---|---|
-| Logo após ligar | direto | **DERP São Paulo** (`relay "sao"`); primeiro ping ICMP com 322 ms, pings disco com timeout |
+| Logo após ligar | direto | **relay DERP regional**; primeiro ping ICMP com 322 ms, pings disco com timeout |
 | Depois de ~1 min | direto | **direto** (`direct <IP público do 4G>:6400`) |
 | Latência direta | ~50–57 ms | 75 ms (disco) / 100 ms (ICMP), poucas amostras |
 
@@ -155,49 +154,43 @@ Anotações conforme o roteiro avança. Versão testada: **nvpn 4.1.27**
   `nvpn status` mostra o caminho por peer: `udp <IP público da VM>:<porta>
   srtt=7ms`. O desktop nunca vê o IP interno da VM (`10.60.0.104`), só o
   endereço público que o NAT abriu: é hole punching funcionando.
-- Com o desktop e a VM na mesma casa, a latência é de 7 ms, e não abaixo de
-  1 ms: os pacotes vão até o provedor e voltam (*hairpin*), não ficam na LAN.
+- Com o nó A (desktop) e o nó B (VM) atrás do mesmo NAT, a latência é de
+  7 ms, e não abaixo de 1 ms: os pacotes vão até o NAT da operadora e voltam
+  (*hairpin*), não ficam na LAN.
 
-## A minha rede tem CGNAT (descoberto na Fase 3)
+## Hole punching atrás de CGNAT (Fase 3)
 
-- Uma consulta STUN repetida 3x de cada máquina (desktop, VM do lab,
-  Proxmox) devolveu **IPs públicos diferentes a cada fluxo**, sorteados de
-  um conjunto do provedor (`.144`, `.163`, `.164`…), com portas aleatórias.
-  A mesma máquina aparece na internet com IPs diferentes ao mesmo tempo.
-- `tracepath`: depois do roteador de casa (PPPoE, MTU 1492) vêm
-  `172.16.x`, `10.240.x` e `10.255.x`, todos privados, antes do primeiro IP
-  público. Isso é consistente com CGNAT.
+- Atrás de CGNAT, consultas STUN repetidas da mesma máquina podem devolver
+  **IPs públicos diferentes a cada fluxo**, sorteados de um conjunto da
+  operadora, com portas aleatórias: a mesma máquina aparece na internet com
+  IPs diferentes ao mesmo tempo. Os outros sinais de CGNAT: saltos com IP
+  privado no `tracepath` antes do primeiro IP público e o IP WAN do roteador
+  na faixa `100.64.0.0/10`, reservada para CGNAT. Curiosidade: o Tailscale
+  usa essa mesma faixa para os IPs da tailnet.
 - Primeira impressão: pior caso (*IP pooling* arbitrário; a RFC 4787
   recomenda que o mesmo cliente saia sempre pelo mesmo IP).
 - **Correção, pelo `tailscale netcheck`:** `MappingVariesByDestIP: false`.
   Cada **socket** mantém o mesmo IP:porta público para qualquer destino
   (*endpoint-independent mapping*); o IP só muda entre sockets diferentes,
-  e o meu teste abria um socket novo a cada consulta. É esse comportamento por
-  socket que importa para o hole punching, e por isso ele funciona.
-  O CGNAT é "fácil" nesse sentido.
-- `PortMapping:` vazio no netcheck: o roteador não oferece UPnP, NAT-PMP nem
-  PCP. O teste de UPnP do roteiro não se aplica.
-- DERP mais próximo do Tailscale: São Paulo, 38 ms.
-- **Confirmado:** o IP WAN do roteador do provedor é `100.64.x.x`
-  (`100.64.0.0/10`, faixa reservada para CGNAT). Não há IPv6 público
-  ("Connecting", só link-local). Curiosidade: o Tailscale usa essa mesma
-  faixa `100.64.0.0/10` para os IPs da tailnet.
+  e uma consulta STUN avulsa abre um socket novo a cada vez. É esse
+  comportamento por socket que importa para o hole punching, e por isso ele
+  funciona. Um CGNAT assim é "fácil" nesse sentido.
 - Para capturar o tráfego: o nvpn **escuta** na `51820`, mas fala com os
-  peers por uma porta UDP efêmera no `wlp2s0`. Filtrar pela `51820` pega 0
-  pacotes; o `nvpn status` só mostra o lado remoto.
+  peers por uma porta UDP efêmera na interface de saída. Filtrar pela
+  `51820` pega 0 pacotes; o `nvpn status` só mostra o lado remoto.
 - **Captura com ping (15 s):** cerca de 220 pacotes UDP entre a porta
-  efêmera e `IP_público_da_VM:6869`, **só UDP criptografado**, nenhum ICMP
-  visível. Não dá para apontar quais pacotes são o ping: eles se misturam ao
-  tráfego de fundo.
+  efêmera e `IP_público_da_VM:<porta>`, **só UDP criptografado**, nenhum
+  ICMP visível. Não dá para apontar quais pacotes são o ping: eles se
+  misturam ao tráfego de fundo.
 - **Mesmo parado, o túnel conversa bastante:** cerca de 15 pacotes/s entre
   dois nós, incluindo um pacote de 1071 bytes que chega a cada 1 s cravado.
   Vale medir no celular (bateria e dados).
 - Na mesma captura apareceu o **Tailscale** (porta 41641) fazendo a mesma
-  coisa: testando vários endereços candidatos do conjunto do CGNAT
-  (`.139`, `.150` em portas diferentes) até um responder. É o hole punching
-  dele (disco), visível em paralelo.
-- Consequência: port forward e UPnP no roteador não adiantam, porque o NAT
-  que manda é o do provedor.
+  coisa: testando vários endereços candidatos do conjunto do CGNAT (IPs e
+  portas diferentes) até um responder. É o hole punching dele (disco),
+  visível em paralelo.
+- Consequência: atrás de CGNAT, port forward e UPnP/NAT-PMP/PCP no roteador
+  não adiantam, porque o NAT que manda é o da operadora.
 
 ## O roster por dentro e o teste de um não-admin (Fase 3.3)
 
@@ -223,7 +216,7 @@ Anotações conforme o roteiro avança. Versão testada: **nvpn 4.1.27**
   no admin gerou um roster novo (`created_at` maior). A rede sumiu do config
   da VM ("removing the local device removes that network locally"), as linhas
   do `/etc/hosts` saíram e o ping parou nas duas direções.
-- Sobra na VM: a `utun100` continua no ar com o IP antigo `10.44.80.143`,
+- Sobra na VM: a `utun100` continua no ar com o IP antigo (`<IP nvpn>`),
   mesmo sem rede. É estado órfão até reiniciar o daemon (`repair-network`).
 
 ## Entrar de novo sem link: `join-manual`
@@ -294,16 +287,16 @@ que também é o `stun.iris.to`). Peers: VM do lab e celular no 4G.
   `✗ pending (fips link pending)`, com 100% de perda no ping.
 - Por quê (hipótese coerente com o CGNAT da Fase 3): os três aparelhos estão
   atrás de NAT. Com o restart, o desktop abre um socket novo e ganha outro
-  mapeamento público no CGNAT de casa. Os peers continuam mandando para o
+  mapeamento público no NAT dele. Os peers continuam mandando para o
   mapeamento antigo, e o NAT do celular e o da VM só aceitam pacotes do
   endereço antigo do desktop. Para furar os dois NATs de novo, os dois lados
   precisam se coordenar (trocar endereços e mandar pacotes ao mesmo tempo), e
   essa sinalização passa pelos relays/iris, que estavam bloqueados.
 - Contadores do nftables só na fase do túnel já aberto (~3 min): 2172
   pacotes de saída rejeitados para o iris (v4) e 81 para os relays (v4).
-  IPv6: zero nos dois, embora o daemon tente o IPv6 do fips1 (provavelmente
-  falta rota IPv6 nesta rede; a confirmar).
-- **Resumo para o post:** o túnel em uso não precisa de relay. Já
+  IPv6: zero nos dois, embora o daemon tente o IPv6 do fips1 (causa não
+  confirmada).
+- **Resumo:** o túnel em uso não precisa de relay. Já
   **estabelecer** um túnel (ou restabelecer, depois de um restart ou de uma
   troca de rede) precisa, quando os dois lados estão atrás de NAT. Isso vale
   também para o Tailscale: sem o servidor de coordenação e sem DERP, peers
@@ -343,7 +336,7 @@ que também é o `stun.iris.to`). Peers: VM do lab e celular no 4G.
   timestamp is too far in the future`, 3 vezes em ~1 min (o admin reenvia o
   roster de tempos em tempos).
 - **Corrige a leitura do código acima:** a checagem existe, só não está em
-  `SignedRoster::verify()` nem no `upsert`. Vale como lição para o post: ler
+  `SignedRoster::verify()` nem no `upsert`. Lição: ler
   dois arquivos não basta para afirmar que algo "não existe".
 - **Limite medido: 600 s.** Com o roster 600 s à frente do relógio local, ele
   é aceito; com 601 s, é rejeitado. Medi pelo `nvpn status`, que revalida o
@@ -365,7 +358,7 @@ que também é o `stun.iris.to`). Peers: VM do lab e celular no 4G.
     roster rejeitado.
 - Recuperação: religando o NTP, em menos de 1 min a VM voltou direto
   (~22–28 ms), o `status` voltou e não houve mais rejeições.
-- Para o post: é o mesmo cuidado de qualquer sistema baseado em assinatura com
+- Conclusão: é o mesmo cuidado de qualquer sistema baseado em assinatura com
   data (TLS, TOTP, Kerberos). **Relógio sincronizado é requisito**, não detalhe.
 
 ### Revogação atrasada por relógio (teste 2026-12-09)
@@ -414,7 +407,7 @@ continua aceitando um aparelho que o admin já removeu?
 
 #### Repetição na rede isolada do lab (2026-12-09)
 
-Mesmo teste, sem celular e sem a rede real: rede só do lab (`f91eba67`), com
+Mesmo teste, sem celular e sem a rede real: rede só do lab (`<ID da rede>`), com
 a 906 como admin (relógio certo), a 907 como membro (relógio −1 h, no papel
 do celular) e a 908 como alvo (relógio −1 h, no papel da VM removida).
 
@@ -459,15 +452,15 @@ O celular ficou de fora.
   `tag:lab` (`tailscale ping` → `no matching peer`). Não mexi na ACL. É a
   segmentação funcionando como foi desenhada.
 
-### Pela internet: desktop (Wi-Fi fora de casa) ↔ VM 904 (casa, atrás do CGNAT)
+### Pela internet: desktop (rede Wi-Fi compartilhada) ↔ VM 904 (atrás de CGNAT)
 
 | Caminho | Latência | Ida / volta (desktop → 904 / 904 → desktop) | CPU |
 |---|---|---|---|
 | nvpn, direto (2 rodadas) | 22–43 ms | **101–133 / 8–47 Mbit/s** | `nvpn` ~35–40% de um core |
-| Tailscale via **DERP São Paulo** | 120 ms | **1 / 6 Mbit/s** | `tailscaled` 3–10% |
+| Tailscale via **relay DERP regional** | 120 ms | **1 / 6 Mbit/s** | `tailscaled` 3–10% |
 
 - **Nesta rede, o nvpn fechou caminho direto e o Tailscale não.** Com o nvpn
-  pausado, o Tailscale ficou no relay `sao` em todas as tentativas (~1,5 min),
+  pausado, o Tailscale ficou no relay DERP em todas as tentativas (~1,5 min),
   mesmo com o `netcheck` mostrando NAT "fácil" (`MappingVariesByDestIP:
   false`) e UDP liberado. Não descobri por quê; é a situação inversa do
   celular no 4G, em que o Tailscale chegou ao direto depois de ~1 min.
@@ -475,11 +468,12 @@ O celular ficou de fora.
   diferença de 100× é sobre o **caminho** (direto × relay), não sobre o
   protocolo.
 - A assimetria do nvpn (volta bem menor, com muitas retransmissões) deve ser
-  o **upload da internet de casa**, por onde a 904 envia. Entre as duas
-  rodadas a volta foi de 8 para 47 Mbit/s: é Wi-Fi compartilhado em horário
-  comercial, então dá para confiar na ordem de grandeza, não no número exato.
+  o **upload do link da 904**, por onde ela envia. Entre as duas
+  rodadas a volta foi de 8 para 47 Mbit/s: o cliente estava em rede Wi-Fi
+  compartilhada, então dá para confiar na ordem de grandeza, não no número
+  exato.
 - **Achado: o Tailscale passou por dentro do nvpn.** Com os dois ligados, o
-  `tailscale ping` respondeu `via 10.44.80.143:41641`: o Tailscale descobriu
+  `tailscale ping` respondeu `via <IP nvpn>:41641`: o Tailscale descobriu
   o IP do nvpn da 904 como endpoint candidato e encapsulou o tráfego dele
   dentro do túnel nvpn. É VPN dentro de VPN sem ninguém pedir. Quem tem os
   dois instalados deve saber que a medição (e o caminho) de um pode depender
@@ -575,7 +569,7 @@ Comandos: na 906 `nvpn set --advertise-exit-node true`; na 907
   nvpn leva a marca `0x4e56` e vai pela `main`, para não entrar no túnel.
 - **Prova no fio:** 907 pinga 1.1.1.1 → na eth0 da 907, 0 pacotes; na eth0 da
   906, `10.60.0.106 > 1.1.1.1` (já com NAT). O teste de "qual é o meu IP" não
-  serve aqui porque as VMs saem pelo mesmo NAT de casa.
+  serve aqui porque as VMs saem pelo mesmo NAT.
 - **DNS da saída: Cloudflare, confirmado.** O nvpn sobe um resolvedor local em
   `127.0.0.55:53` (UDP e TCP), põe `~.` no link utun100 do systemd-resolved, e
   no modo `automatic` manda as consultas por **DoH para 1.1.1.1:443, através da
@@ -662,7 +656,7 @@ avaliações pela malha FIPS (pubsub), sem eu pedir nada a relay nenhum:
 Referência: 25 sat/GB é uma fração de centavo de dólar por GB. Nenhuma oferta
 tinha avaliação (`rating_score: null`).
 
-**Pontos para o post:**
+**Pontos-chave:**
 
 - **Dois lados de confiança diferentes.** Você confia no **mint** (ele guarda o
   bitcoin de verdade; se sumir, o ecash vira nada) e no **vendedor** (ele vê
@@ -677,7 +671,7 @@ tinha avaliação (`rating_score: null`).
 - **Privacidade do comprador (leitura, não testado):** o vendedor guarda o
   `buyer_npub` da sessão; não achei identidade descartável por compra. Se for
   a chave do aparelho, o vendedor consegue ligar todas as compras ao mesmo
-  aparelho. Vale confirmar antes de afirmar no post.
+  aparelho. Vale confirmar antes de afirmar.
 - **Esclarece o "seller" do status:** todo nó vem com `role: seller` e preço
   0, mas `enabled: false`. Nada é vendido nem anunciado sem `paid-exit run`.
 - Há ainda um sistema separado de **crédito entre pares** (porta FIPS 44748,

@@ -7,3 +7,7 @@ ssh_public_key = "ssh-ed25519 AAAA... lab"
 
 # O repo é público: o nome da tailnet fica só aqui, fora do git.
 tailnet = "<tailnet>.ts.net"
+
+# Dono da imagem privada no GHCR (o <usuario-github> de ghcr.io/<usuario-github>/<app>).
+# Vai para o inventário do Ansible, que faz o docker login (README, CI/CD).
+ghcr_user = "<usuario-github>"

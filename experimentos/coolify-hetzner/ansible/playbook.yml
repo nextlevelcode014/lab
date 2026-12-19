@@ -61,10 +61,21 @@
   gather_facts: false
   vars_files:
     - ../../../vault.yml
-  vars:
-    ghcr_user: nextlevelcode014
+  # ghcr_user (o usuário dono do pacote no GHCR) não fica no repo: vem do
+  # terraform.tfvars, pelas variáveis do ansible_host no state (README), ou
+  # de -e ghcr_user=<usuario-github>, que tem precedência.
 
   tasks:
+    - name: Conferir que o ghcr_user veio do tfvars ou do -e
+      ansible.builtin.assert:
+        that:
+          - ghcr_user is defined
+          - ghcr_user | length > 0
+        fail_msg: >-
+          Defina ghcr_user no terraform.tfvars e rode terraform apply, ou
+          passe -e ghcr_user=<usuario-github>.
+        quiet: true
+
     # Pela stdin, não pela linha de comando: assim o PAT não aparece no `ps`.
     - name: docker login ghcr.io
       ansible.builtin.command:

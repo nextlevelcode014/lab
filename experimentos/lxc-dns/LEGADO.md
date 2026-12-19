@@ -1,13 +1,13 @@
 # Perfis legados de produção
 
-Auditoria de leitura em 03/11/2026 nos três LXCs; somente hashes, metadados, campos DNS sanitizados e estados das units. Nenhuma configuração de produção foi alterada.
+Auditoria de leitura nos alvos de produção; somente hashes, metadados, campos DNS sanitizados e estados das units. Nenhuma configuração de produção foi alterada. Os alvos caem em dois perfis:
 
-| Alvo | Perfil reproduzido | Origem do código |
+| Perfil | Estado reproduzido | Origem do código |
 |---|---|---|
-| Caddy | timer ativo, script periódico e oneshot sem RemainAfterExit; quatro vínculos | infra `af3f64e` |
-| Forgejo e Vaultwarden | oneshot active/exited com RemainAfterExit, sem timer nem script; três vínculos | infra `63d1070` |
+| A (`timer`) | timer ativo, script periódico e oneshot sem RemainAfterExit; quatro vínculos | infra `af3f64e` |
+| B (`oneshot`) | oneshot active/exited com RemainAfterExit, sem timer nem script; três vínculos | infra `63d1070` |
 
-Units/script conferidos contra hashes sanitizados (domínio substituído por `@TAILNET@`); resolved.conf idêntico por SHA-256 nos três hosts. O código foi copiado do histórico Git, não dos arquivos privados de produção.
+Units/script conferidos contra hashes sanitizados (domínio substituído por `@TAILNET@`); resolved.conf idêntico por SHA-256 em todos os alvos. O código foi copiado do histórico Git, não dos arquivos privados de produção.
 
 Os perfis reproduzem DNS, units, script, modos, vínculos e habilitação. Nome, IP, credenciais e identidade são os do lab. O daemon Docker usa o mesmo DNS da produção (`172.17.0.1`), conservando o data-root e opções de logs do lab para manter a sentinela SQL; não se copiam dados ou opções privadas de produção.
 

@@ -50,3 +50,11 @@ variable "image" {
 variable "tailnet" {
   type = string
 }
+
+# O repo é público: a conta do GitHub fica no tfvars, fora do git. Vazio
+# não quebra o Terraform; quem exige o valor é o playbook, no login do GHCR.
+variable "ghcr_user" {
+  type        = string
+  default     = ""
+  description = "Usuário do GitHub dono da imagem privada no GHCR"
+}

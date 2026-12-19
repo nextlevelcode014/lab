@@ -54,5 +54,7 @@ resource "ansible_host" "coolify" {
   variables = {
     ansible_host = "${var.name}.${var.tailnet}"
     ansible_user = "lab"
+    # Dono do pacote no GHCR, para o docker login do playbook (README).
+    ghcr_user = var.ghcr_user
   }
 }

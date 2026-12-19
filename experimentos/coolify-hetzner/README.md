@@ -41,6 +41,10 @@ adiantaria. O servidor já nasce com ele (`firewall_ids`), sem janela aberta.
    terraform init
    ```
 
+   O `ghcr_user` do tfvars é o seu usuário do GitHub, dono da imagem privada
+   do app no GHCR. O Terraform o leva ao inventário, e o playbook faz o
+   `docker login` com ele (ou passe `-e ghcr_user=<usuario-github>`).
+
 ## Subir
 
 ### 1. Auth key de uso único (no navegador, a cada `apply` que cria a VPS)
@@ -169,7 +173,7 @@ pedir o deploy à API do Coolify. Nada do Coolify fica público. A ACL deixa
 O workflow testado está em [`exemplo-ci/deploy.yml`](exemplo-ci/deploy.yml)
 (vai em `.github/workflows/` do repo do app), com o `Dockerfile` do app de
 teste ao lado. O app em si (Bun + Postgres, frontend e API) foi o
-`nextlevelcode014/coolify-teste-app`, descartável. A API de deploy do
+`<usuario-github>/<app>`, descartável. A API de deploy do
 Coolify é **POST** (`/api/v1/deploy?uuid=...`); GET responde 405.
 
 **Deploy pelo sha, não pelo `:latest`.** O workflow troca a tag do app para
@@ -203,7 +207,7 @@ mão):
    ```
 
    Confira: `ssh lab@lab-coolify-hetzner.<tailnet>.ts.net sudo docker pull
-   ghcr.io/nextlevelcode014/coolify-teste-app:latest` baixa sem
+   ghcr.io/<usuario-github>/<app>:latest` baixa sem
    `unauthorized`. O token fica em `/root/.docker/config.json` (base64, não
    cifrado), fora de qualquer backup: é por isso que vem do vault, e cada
    VPS nova loga de novo pelo playbook.
@@ -211,7 +215,7 @@ mão):
    **Start**. Copie a **Postgres URL (internal)**. Não ligue *Make it
    publicly available*: o banco fica só na rede Docker do Coolify.
 5. **App:** **+ Add → Resource → Docker Image** →
-   `ghcr.io/nextlevelcode014/coolify-teste-app:latest` → **Ports Exposes:**
+   `ghcr.io/<usuario-github>/<app>:latest` → **Ports Exposes:**
    `3000` → em **Environment Variables**, `DATABASE_URL` = a URL interna do
    passo 4 → **Healthcheck:** path `/api/saude`, porta `3000` → domínio
    `https://` → **Deploy**. Confira: a página abre e o
@@ -611,10 +615,10 @@ dão *AccessDenied*), e isso é ela funcionando.
 1. **GitHub App** (se ainda existir): GitHub → *Settings → Developer
    settings → GitHub Apps* → `lab-coolify-hetzner` → *Delete*. Ele continua
    com acesso ao repo depois que a VPS morre.
-2. **Pacote no GHCR:** <https://github.com/nextlevelcode014?tab=packages> →
+2. **Pacote no GHCR:** a aba *Packages* do seu perfil no GitHub →
    `coolify-teste-app` → *Package settings* → *Delete this package*. O
    pacote não some junto com o repo.
-3. **Repo do app** (`nextlevelcode014/coolify-teste-app`): apague em
+3. **Repo do app** (`<usuario-github>/<app>`): apague em
    *Settings → Delete this repository*, ou, se ficar para testes futuros,
    apague em *Settings → Secrets and variables → Actions* os secrets do
    deploy (o token do Coolify e o OAuth client do Tailscale), que não
@@ -638,7 +642,7 @@ dão *AccessDenied*), e isso é ela funcionando.
    do borg tem a mesma chave).
 
 Confira: nenhum token na lista do GitHub nem client na do Tailscale, e o
-`coolify-teste-app` fora de <https://github.com/nextlevelcode014?tab=packages>.
+`coolify-teste-app` fora de a aba *Packages* do seu perfil no GitHub.
 Um `docker pull` não serve de prova: sem login, pacote privado e pacote
 apagado dão o mesmo *denied*.
 

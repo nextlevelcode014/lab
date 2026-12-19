@@ -138,7 +138,7 @@ SSH não deve aceitar silenciosamente a troca de identidade.
 Copiar **somente a imagem**, sem volumes/configurações, do pi-lab já preparado:
 
 ```bash
-ssh root@10.50.0.203 docker image save postgres:16-alpine | lab_ssh docker image load
+ssh root@<host_com_imagem> docker image save postgres:16-alpine | lab_ssh docker image load
 lab_ssh 'docker run -d --name dns-pr69-workload --restart unless-stopped -e POSTGRES_PASSWORD=senha-descartavel-do-lab postgres:16-alpine'
 lab_ssh 'for tentativa in $(seq 1 30); do docker exec dns-pr69-workload pg_isready -U postgres && exit 0; sleep 2; done; exit 1'
 lab_ssh 'docker exec dns-pr69-workload psql -U postgres -c "CREATE TABLE sentinela (valor text); INSERT INTO sentinela VALUES ('"'"'pr69'"'"');"'
@@ -322,35 +322,35 @@ host, MagicDNS global, Docker com DNS explícito `1.1.1.1` e workload preservado
 MagicDNS no Docker foi validado na fase `novo`; não é esperado nesse baseline
 com DNS público explícito. Não foi executada limpeza/destroy.
 
-O ensaio não aplicou configuração nos LXCs de produção ou no Pi físico.
-O complemento abaixo cobre as instalações legadas auditadas. Desligamento
-dos hosts físicos continua fora deste ensaio. O acesso do ensaio usou a bridge e um
+O ensaio não aplicou configuração em produção.
+O complemento abaixo cobre as instalações legadas auditadas. O acesso do ensaio usou a bridge e um
 known_hosts privado, obtido do LXC pelo console Proxmox, inclusive no rollback.
 
-## Complemento: estados atuais de produção
+## Complemento: perfis legados de produção
 
-A auditoria dos três LXCs identificou dois perfis distintos, descritos e
-rastreáveis em [LEGADO.md](LEGADO.md): Caddy com script/timer (`timer`),
-Forgejo e Vaultwarden com oneshot active/exited sem timer (`oneshot`). O
+A auditoria dos alvos de produção identificou dois perfis distintos, descritos e
+rastreáveis em [LEGADO.md](LEGADO.md): perfil A, com script/timer (`timer`),
+e perfil B, com oneshot active/exited sem timer (`oneshot`). O
 baseline novo do primeiro ensaio não substitui esses testes de migração.
 
 A inspeção pode ser repetida, somente por leitura, sem exportar arquivos
-completos. Da raiz deste experimento, com a sessão SSH do Proxmox autorizada:
+completos. Da raiz deste experimento, com a sessão SSH do Proxmox autorizada,
+uma vez por alvo, com um rótulo livre para cada um:
 
 ```bash
 mkdir -p .private/producao
-ssh root@10.50.0.200 python3 - < scripts/auditar-legado.py > .private/producao/caddy-metadados.json
-ssh root@10.50.0.201 python3 - < scripts/auditar-legado.py > .private/producao/forgejo-metadados.json
-ssh root@10.50.0.202 python3 - < scripts/auditar-legado.py > .private/producao/vaultwarden-metadados.json
+ssh root@<host_producao> python3 - < scripts/auditar-legado.py > .private/producao/<rotulo>-metadados.json
 ```
 
+O mapa de rótulo para perfil fica fora do git, em
+`.private/producao/perfis.json` (`{"<rotulo>": "timer", "<outro>": "oneshot"}`).
 Confira os perfis e hashes antes de usar as fixtures:
 
 ```bash
-python3 scripts/conferir-auditoria.py
+python3 scripts/conferir-auditoria.py .private/producao/perfis.json
 ```
 
-Confira: três perfis auditados aprovados, sem exportar arquivos completos; os
+Confira: uma linha `APROVADO` por alvo do mapa, sem exportar arquivos completos; os
 relatórios contêm hashes/metadados, estados/vínculos e campos DNS sanitizados; nenhuma credencial ou configuração completa transferida. Não
 publicar os arquivos de auditoria. É manual porque os alvos de produção só
 podem ser inspecionados dentro do escopo autorizado. Se o SSH exigir check,
@@ -430,7 +430,7 @@ lab_ssh 'python3 /root/pr69-legado.py preparar oneshot'
 Substituir `timer` por `oneshot` nas validações e no arquivo de InvocationID, e usar o snapshot
 `/root/antes-legado-oneshot` no rollback. Confira: unit volta active/exited,
 com os três vínculos originais, sem criar timer ou script inexistentes no
-perfil de Forgejo/Vaultwarden. Não habilitar timers só para fazer o teste passar.
+perfil B. Não habilitar timers só para fazer o teste passar.
 
 Ao concluir ambos os perfis, restaurar o baseline original do laboratório:
 
@@ -447,11 +447,11 @@ Não há aplicação de configuração em produção nem destroy nesta sequênci
 ### Resultado do complemento em 03/11/2026
 
 As fixtures foram conferidas por `scripts/conferir-auditoria.py` contra os
-metadados sanitizados dos três hosts: Caddy → timer; Forgejo/Vaultwarden →
-oneshot. O resolved.conf legado coincide por SHA-256 nos três; units/script
+metadados sanitizados dos alvos auditados, cada um num dos dois perfis. O
+resolved.conf legado coincide por SHA-256 em todos; units/script
 coincidem após normalização do domínio. O código veio do histórico Git.
 
-| Verificação | Perfil timer (Caddy) | Perfil oneshot (Forgejo/Vaultwarden) |
+| Verificação | Perfil A (`timer`) | Perfil B (`oneshot`) |
 |---|---|---|
 | Baseline real e snapshot independente | Aprovados | Aprovados |
 | Check/diff / aplicação | `changed=4` / `changed=6`, zero falhas | `changed=4` / `changed=6`, zero falhas |
@@ -474,8 +474,8 @@ muda e exige restart real, com a sentinela também preservada.
 O 902 voltou ao baseline original com `pr69-legado.py limpar`, e o validador
 original aprovou a restauração. Snapshots por perfil e evidências privadas
 foram preservados. Produção recebeu somente inspeções de leitura.
-A matriz cobre os dois estados distintos encontrados nos três alvos, usando
+A matriz cobre os dois estados distintos encontrados nos alvos auditados, usando
 nome, IP, identidade, credenciais e carga de teste do lab; não replica dados
 ou aplicações de produção. Antes do rollout, repetir a auditoria e parar
-se os estados divergirem dos perfis cobertos. Desligamentos físicos e as
-melhorias das issues infra #72–#74 permanecem fora do PR #69.
+se os estados divergirem dos perfis cobertos. As melhorias das issues
+infra #72–#74 permanecem fora do PR #69.
