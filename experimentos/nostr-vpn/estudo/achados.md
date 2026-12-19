@@ -219,6 +219,29 @@ Anotações conforme o roteiro avança. Versão testada: **nvpn 4.1.27**
 - Sobra na VM: a `utun100` continua no ar com o IP antigo (`<IP nvpn>`),
   mesmo sem rede. É estado órfão até reiniciar o daemon (`repair-network`).
 
+## Entrada pelo link: quem tem o link escolhe a rede (leitura do código)
+
+Leitura do `docs/protocol.md` ("Join Approval") e do código no commit
+`7491451` (17/12, mais novo que a 4.1.27 testada). **Não testado.**
+
+- Ao receber a resposta a um pedido, o aparelho confere
+  (`apply_nostr_join_roster`, em `join_requests.rs`): o segredo do pedido
+  bate (comparação simples, em `fips_control.rs`), a assinatura é válida, o
+  aparelho está no roster e quem assinou está na lista de admins **do próprio
+  roster**.
+- O aparelho não conhece o admin de antemão: o link não leva rede, admin
+  nem relays. Então quem tem o link pode criar uma rede própria, aprovar e
+  levar o aparelho para ela. Ninguém entra na rede certa sem a chave do admin
+  certo, mas o aparelho pode acabar na rede errada.
+- Consequências: o link é um **segredo** (vazou, alguém pode responder antes
+  do admin), e o aparelho deve conferir no `status` em qual rede e com qual
+  admin entrou. A conferência do `inspect` protege o admin; esta protege
+  quem entra.
+- O documento chama o link de "short-lived", mas o pedido novo nasce sem
+  validade (`expires_at: None`); pelo comentário do código, o segredo é
+  revogado quando um roster é aplicado. Ou seja, o link valeria até ser usado.
+- Falta confirmar na prática: roteiro, Fase 3, "Admin intrusa".
+
 ## Entrar de novo sem link: `join-manual`
 
 - `join-manual` **não envia pedido**: só grava no config da VM "a rede é X e

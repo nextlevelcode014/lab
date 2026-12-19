@@ -95,6 +95,7 @@ Meta: confirmar na prática o que a documentação diz.
 3. **Teste do roster com permissões**
    - [x] Tentar publicar um roster novo a partir de um nó que **não** é admin. O que acontece? — muda só o config local; nenhum roster novo. (achados: *O roster por dentro*)
    - [x] Remover a VM 2 da rede pelo admin e ver se ela perde acesso. — perde, nos dois sentidos.
+   - [ ] Admin intrusa: com o link de join de um aparelho, uma segunda admin, com rede própria, responde antes da admin certa. O aparelho entra na rede da intrusa? E o link vale por quanto tempo sem uso? Na rede do lab: a 908 pede entrada, e uma rede nova (outra VM, ou a 907 com outro config) aprova antes da 906. Hoje é só leitura do código. (achados: *Entrada pelo link: quem tem o link escolhe a rede*)
    - [x] Mandar um roster com `created_at` no futuro e ver se é rejeitado (o protocolo diz que sim). — rejeitado se estiver mais de 600 s à frente do relógio local; testado atrasando o relógio da VM. (achados: *Roster com `created_at` no futuro*)
    - [x] Revogação com o relógio do membro atrasado: o aparelho removido continua aceito? — sim, até o relógio ser corrigido. (achados: *Revogação atrasada por relógio*)
 
