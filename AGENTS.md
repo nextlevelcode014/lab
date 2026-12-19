@@ -33,6 +33,16 @@ Os `AGENTS.md` são a fonte das instruções; `CLAUDE.md` só encaminha para ele
   `user_data` fica legível no metadata service, ao alcance de qualquer
   container da máquina.
 - Terraform: `terraform.tfvars` de cada experimento (fora do git).
+- **Opsec é o estilo do que se publica aqui.** O repo é público. Além do
+  segredo, só entra o que serve a quem lê: o experimento, o porquê técnico e
+  o aprendizado ficam; a narrativa pessoal sai. Fica de fora, mesmo sem
+  segredo: incidente e vazamento, inclusive o que foi exposto e se ainda
+  vale; inventário e especificação da produção além do que o código
+  declara; a cadeia de hospedagem e publicação; a defesa de um host
+  específico e as falhas dela; e motivo, plano ou conta pessoal (créditos,
+  prazos). O detalhe que serviria a um atacante vai para uma issue no
+  repo privado `ops`. Vale para o texto novo; o que já existe é
+  limpo por PR. Mesma regra do infra (ADR 0065 de lá).
 
 ## Estrutura
 
