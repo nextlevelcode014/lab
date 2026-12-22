@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Laboratório: Terraform + Ansible **descartáveis**, para testar o que não é a
+Laboratório: OpenTofu + Ansible **descartáveis**, para testar o que não é a
 infra de produção (essa é do repositório `infra`). Pode errar,
 destruir e recriar à vontade, **desde que nada aqui alcance a produção**.
 
@@ -83,11 +83,11 @@ novo entra na tabela do `README.md` da raiz.
 ## Comandos
 
 ```bash
-cd experimentos/<nome>/terraform && terraform init && terraform plan
+cd experimentos/<nome>/terraform && tofu init && tofu plan
 cd ../ansible && ansible-playbook playbook.yml
 ```
 
-Antes de commitar: `terraform fmt -recursive` e `terraform validate` no
+Antes de commitar: `tofu fmt -recursive` e `tofu validate` no
 experimento com código Terraform alterado. Depois do commit e antes do
 push: `python3 verificar.py pr origin/main HEAD`, o mesmo que a CI roda
 (`docs/verificacoes-locais.md`). Escolha as demais verificações conforme o

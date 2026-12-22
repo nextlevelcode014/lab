@@ -97,15 +97,21 @@ def terraform(copia, roots, formatar, ambiente, espelho):
         "TF_IN_AUTOMATION": "1",
         "TF_REGISTRY_DISCOVERY_RETRY": "4",
     }
-    executar(["terraform", "version"], copia, ambiente)
+    # O init baixa os providers. No sandbox do agente, a rede só libera o
+    # registry pelo proxy; sem proxy no ambiente, nada é repassado.
+    for nome in ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"):
+        for chave in (nome, nome.lower()):
+            if chave in os.environ:
+                ambiente[chave] = os.environ[chave]
+    executar(["tofu", "version"], copia, ambiente)
     for pasta in sorted(formatar):
-        executar(["terraform", "fmt", "-check", "-diff", "-no-color"], copia / pasta, ambiente)
+        executar(["tofu", "fmt", "-check", "-diff", "-no-color"], copia / pasta, ambiente)
     for pasta in sorted(roots):
         executar(
-            ["terraform", "init", "-backend=false", "-input=false", "-lockfile=readonly", "-no-color"],
+            ["tofu", "init", "-backend=false", "-input=false", "-lockfile=readonly", "-no-color"],
             copia / pasta, ambiente,
         )
-        executar(["terraform", "validate", "-no-color"], copia / pasta, ambiente)
+        executar(["tofu", "validate", "-no-color"], copia / pasta, ambiente)
 
 
 def ambiente_ansible(ambiente, temporario, pasta, colecoes):

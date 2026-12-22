@@ -16,7 +16,7 @@ exige classificação, e qualquer falha de ferramenta interrompe o comando.
 
 | Alteração | Check | Efeito e dependências |
 |---|---|---|
-| Código de experimento | Formatação Terraform no root e nos módulos internos, `terraform init -backend=false -input=false -lockfile=readonly` e `terraform validate` em cada root do experimento | Providers fixados pelo lock. Inicialização pode baixar providers para a cópia temporária |
+| Código de experimento | Formatação com `tofu fmt` no root e nos módulos internos, `tofu init -backend=false -input=false -lockfile=readonly` e `tofu validate` em cada root do experimento | Providers fixados pelo lock. Inicialização pode baixar providers para a cópia temporária |
 | Código em `modules/proxmox-vm` | Formatação do módulo e checks de `audiobookshelf`, `coolify`, `docker-mailserver`, `nostr-vpn` e `observabilidade` | Acrescente novos consumidores em `verificar.py` |
 | Experimento com Ansible | Sintaxe dos playbooks com `ansible-playbook -i localhost, --syntax-check`; sintaxe dos `.py` e `.json` em `ansible/files/` | Inventário fictício e configuração isolada; os arquivos só são lidos, não executados |
 | `investigacao/` de um experimento | `bash -n` dos `.sh` e sintaxe dos `.py` e `.json` | Os arquivos só são lidos, não executados |
@@ -61,7 +61,7 @@ do resumo com o head do PR e a ponta da branch de destino. O comando
 ## Dependências
 
 Referência para reprodução em Linux: Git, Bash, Python **3.14.8**,
-Terraform **1.15.9**, Ansible **14.5.0** (core **2.21.5**),
+OpenTofu **1.13.10**, Ansible **14.5.0** (core **2.21.5**),
 `artis3n.tailscale` **1.2.1** e systemd (`systemctl`). O pacote Ansible
 inclui as demais coleções citadas pelos playbooks. A coleção adicional é
 procurada em `~/.ansible/collections`, com alternativa explícita em
@@ -76,13 +76,15 @@ python3 verificar.py completo origin/main HEAD --espelho-providers /caminho/espe
 ```
 
 O espelho deve ter a estrutura de um
-[filesystem mirror do Terraform](https://developer.hashicorp.com/terraform/cli/config/config-file#filesystem_mirror).
+[filesystem mirror do OpenTofu](https://opentofu.org/docs/cli/config/config-file/).
 Se faltar uma versão do lock, a inicialização falha. Quando usa o registry,
 cada execução reaproveita os providers entre os roots em um cache temporário
-e o cliente Terraform tenta novamente erros transitórios de conexão. Os locks
+e o OpenTofu tenta novamente erros transitórios de conexão. Os locks
 ficam em modo somente leitura. O ambiente temporário descarta configuração
-e variáveis da sessão, incluindo credenciais,
-inventário operacional e configurações de proxy.
+e variáveis da sessão, incluindo credenciais
+e inventário operacional. As variáveis de proxy (`HTTP_PROXY`, `HTTPS_PROXY` e
+`NO_PROXY`) são a exceção: a etapa do OpenTofu as recebe, para baixar os
+providers.
 
 Para integração DNS por namespaces e ensaios com ambientes, siga o
 [procedimento do experimento](../experimentos/lxc-dns/README.md).

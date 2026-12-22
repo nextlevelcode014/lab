@@ -8,6 +8,12 @@ Cada tópico tem um diretório `terraform/` e um `README.md` com os passos,
 o que conferir e como limpar. Se o exercício criar recursos, o state é
 próprio e a limpeza passa por `terraform destroy`.
 
+**Rode com o `tofu`.** O lab usa o OpenTofu, e os lock files daqui apontam
+para o registry dele. Os textos mantêm `terraform`, o nome do roadmap: nos
+comandos, troque por `tofu`. As saídas mostradas nos exercícios são do
+Terraform e podem diferir em nome, versão e endereço de registry
+(`registry.opentofu.org`).
+
 | Tópico | O que pratica |
 |---|---|
 | [01-introducao](01-introducao/README.md) | O ciclo da IaC: init, plan, apply, drift, destroy |

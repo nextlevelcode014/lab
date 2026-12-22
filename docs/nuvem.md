@@ -1,7 +1,7 @@
 # Nuvem: Hetzner, AWS e Google Cloud
 
 Esquecer uma instância ligada é o erro mais caro deste repo. Antes do
-**primeiro** `terraform apply` numa nuvem:
+**primeiro** `tofu apply` numa nuvem:
 
 ## 1. Conta ou projeto só do lab
 

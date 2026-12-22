@@ -85,12 +85,12 @@ e hash fixos no `requirements.txt`. A imagem é construída na VM.
 ```bash
 cd experimentos/observabilidade/terraform
 cp terraform.tfvars.example terraform.tfvars   # token do lab@pve + sua chave pública
-terraform init
-terraform plan
-terraform apply
+tofu init
+tofu plan
+tofu apply
 ```
 
-Confira: `terraform output ip` mostra `10.60.0.105`.
+Confira: `tofu output ip` mostra `10.60.0.105`.
 
 ```bash
 cd ../ansible
@@ -849,7 +849,7 @@ Confira: a impressão digital é
 
 ```bash
 cd experimentos/observabilidade/terraform
-terraform destroy
+tofu destroy
 ssh-keygen -R 10.60.0.105   # a VM recriada volta no mesmo IP, com host key nova
 ```
 

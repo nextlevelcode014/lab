@@ -23,13 +23,13 @@ esse acesso, de propósito.
 ```bash
 cd experimentos/audiobookshelf/terraform
 cp terraform.tfvars.example terraform.tfvars   # token do lab@pve + sua chave pública
-terraform init
-terraform plan
-terraform apply
+tofu init
+tofu plan
+tofu apply
 ```
 
 O `apply` espera o qemu-guest-agent responder (até 15 min no primeiro boot).
-Confira: `terraform output ip` mostra `10.60.0.101` (o IP sai do VMID).
+Confira: `tofu output ip` mostra `10.60.0.101` (o IP sai do VMID).
 
 ```bash
 cd ../ansible
@@ -81,8 +81,8 @@ qualquer `*.ts.net`, e o app só fala HTTP.
    scp "10.60.0.101:/srv/audiobookshelf/metadata/backups/*.audiobookshelf" .
    ```
 
-   Destrua e recrie a VM (`terraform destroy`, `ssh-keygen -R 10.60.0.101`,
-   `terraform apply`, o playbook de novo), suba os livros de novo pelo
+   Destrua e recrie a VM (`tofu destroy`, `ssh-keygen -R 10.60.0.101`,
+   `tofu apply`, o playbook de novo), suba os livros de novo pelo
    passo 1 e, no painel novo, *Settings → Backups → Upload*, e restaure. Confira: usuários,
    bibliotecas e o progresso do passo 3 voltaram. O backup leva o banco e
    as capas, não os áudios: o que isso quer dizer para o backup na
@@ -92,7 +92,7 @@ qualquer `*.ts.net`, e o app só fala HTTP.
 
 ```bash
 cd experimentos/audiobookshelf/terraform
-terraform destroy
+tofu destroy
 ssh-keygen -R 10.60.0.101   # a VM recriada volta no mesmo IP, com host key nova
 ```
 

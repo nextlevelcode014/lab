@@ -6,6 +6,8 @@ Exceções de um cenário não autorizam mudar os demais.
 
 ## Terraform
 
+- Use o `tofu`, não o `terraform`: os locks apontam para o registry do
+  OpenTofu. Nos textos do `roadmap-terraform`, leia `terraform` como `tofu`.
 - Rode os comandos no `terraform/` do experimento ou exercício afetado;
   cada root module tem state próprio. Identifique o backend no código antes
   de inicializar; alguns exercícios estudam backends remotos do próprio lab.

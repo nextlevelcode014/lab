@@ -38,7 +38,7 @@ adiantaria. O servidor já nasce com ele (`firewall_ids`), sem janela aberta.
    ```bash
    cd experimentos/coolify-hetzner/terraform
    cp terraform.tfvars.example terraform.tfvars   # token do projeto lab + sua chave pública
-   terraform init
+   tofu init
    ```
 
    O `ghcr_user` do tfvars é o seu usuário do GitHub, dono da imagem privada
@@ -64,8 +64,8 @@ Tailscale exige login; não há como gerar sem outro token de API.
 ```bash
 cd experimentos/coolify-hetzner/terraform
 read -rs TF_VAR_tailscale_authkey && export TF_VAR_tailscale_authkey   # cole a chave, Enter
-terraform plan
-terraform apply
+tofu plan
+tofu apply
 unset TF_VAR_tailscale_authkey
 ```
 
@@ -74,7 +74,7 @@ para nenhum arquivo, e o state guarda só o hash do `user_data`. Sem a
 variável, o `plan` para com "Criar a VPS exige a auth key"; com a VPS já
 criada, `plan` e `destroy` não pedem a chave.
 
-Confira: `terraform output ipv4` mostra o IP público, e em 1 a 3 minutos
+Confira: `tofu output ipv4` mostra o IP público, e em 1 a 3 minutos
 `lab-coolify-hetzner` aparece em <https://login.tailscale.com/admin/machines>
 com `tag:lab` e *Ephemeral*.
 
@@ -105,7 +105,7 @@ login na console.
 
    ```bash
    read -rs TF_VAR_tailscale_authkey && export TF_VAR_tailscale_authkey
-   terraform apply -replace=hcloud_server.coolify
+   tofu apply -replace=hcloud_server.coolify
    unset TF_VAR_tailscale_authkey
    ```
 
@@ -124,13 +124,13 @@ lá que vem a passphrase do borg.
 ### 4. Painel (no navegador)
 
 1. **Crie a conta de admin assim que o playbook terminar:** o primeiro
-   cadastro vira admin. Abra `terraform output -raw painel`
+   cadastro vira admin. Abra `tofu output -raw painel`
    (`http://lab-coolify-hetzner.<tailnet>.ts.net:8000`).
 2. **Settings → General → Domain: deixe vazio.** Preencher põe o painel
    atrás do proxy, nas portas 80/443 públicas. Ele fica só na 8000, só pela
    tailnet.
 3. **Servers → localhost → General → Wildcard Domain:** confira que é o
-   `terraform output -raw wildcard` (`http://<ip>.sslip.io`); se vier vazio,
+   `tofu output -raw wildcard` (`http://<ip>.sslip.io`); se vier vazio,
    cole. É dele que o Coolify gera o domínio de cada site, sem mexer na
    Cloudflare.
 
@@ -256,10 +256,10 @@ Antes, uma vez: o usuário `lab-terraform` e o profile `lab`
 
 ```bash
 cd experimentos/coolify-hetzner/terraform-backup
-terraform init
-terraform apply
-terraform output                 # bucket, region, endpoint, access_key
-terraform output -raw secret_key # só para colar no painel
+tofu init
+tofu apply
+tofu output                 # bucket, region, endpoint, access_key
+tofu output -raw secret_key # só para colar no painel
 ```
 
 O `apply` cria o bucket `lab-coolify-backup-<conta>` em `eu-central-1` e um
@@ -466,10 +466,10 @@ seguindo só este README, que foi corrigido onde faltava passo. A ordem importa.
 
 ### Recriar
 
-1. `terraform destroy` em `terraform/` (só a VPS: `terraform-backup/` fica)
+1. `tofu destroy` em `terraform/` (só a VPS: `terraform-backup/` fica)
    e `ssh-keygen -R lab-coolify-hetzner.<tailnet>.ts.net`.
 2. **À mão:** apagar o nó em *Machines* do Tailscale e gerar outra auth key
-   (seção "Subir", passo 1). `terraform apply`.
+   (seção "Subir", passo 1). `tofu apply`.
 3. `ansible-playbook playbook.yml`: instala o Coolify na versão fixada
    (`coolify_version`), o login do GHCR e o borg. **Não crie a conta de
    admin**: o restore traz a antiga.
@@ -520,7 +520,7 @@ verde, e as telas de um app e do S3 abrem.
    destroy"):
 
    ```bash
-   aws --profile lab s3 ls --recursive s3://$(terraform -chdir=../terraform-backup output -raw bucket)/data/coolify/backups/databases/ \
+   aws --profile lab s3 ls --recursive s3://$(tofu -chdir=../terraform-backup output -raw bucket)/data/coolify/backups/databases/ \
      | sort | tail -3
    ```
 
@@ -559,7 +559,7 @@ O que **não** volta com backup nenhum:
 ## Conferir
 
 ```bash
-IP=$(terraform -chdir=../terraform output -raw ipv4)
+IP=$(tofu -chdir=../terraform output -raw ipv4)
 curl -sI "http://$IP" | head -1            # responde (proxy do Coolify)
 curl -m 5 "http://$IP:8000"                # timeout: painel fechado na internet
 ssh -o ConnectTimeout=5 "lab@$IP"          # timeout: 22 fechada na internet
@@ -579,14 +579,14 @@ propósito, e por isso não dá para scriptar.
 
 ```bash
 cd experimentos/coolify-hetzner/terraform
-terraform destroy
+tofu destroy
 ssh-keygen -R lab-coolify-hetzner.<tailnet>.ts.net
 ```
 
 Apaga servidor, IP, firewall e chave SSH do projeto lab. Junto morre o
 token da API do Coolify que o CI usa: ele mora no `coolify-db`.
 
-Confira: `terraform state list` vazio, e o projeto **lab** vazio em
+Confira: `tofu state list` vazio, e o projeto **lab** vazio em
 <https://console.hetzner.cloud>. O nó efêmero some sozinho da tailnet em
 alguns minutos (`tailscale status | grep lab-coolify` sem saída). Se for
 recriar logo em seguida, apague-o antes em *Machines*: com o nome ainda
@@ -597,14 +597,14 @@ velho.
 
 ```bash
 cd ../terraform-backup
-terraform destroy
+tofu destroy
 ```
 
 Apaga o bucket com tudo dentro, versões antigas incluídas
 (`force_destroy`), e o usuário `lab-coolify-backup`. Fica em `destroy`
 separado de propósito: é o único passo que perde dado.
 
-Confira: `terraform state list` vazio (o Terraform só tira do state o que
+Confira: `tofu state list` vazio (o Terraform só tira do state o que
 a AWS confirmou ter apagado) e `aws --profile lab s3 ls | grep lab-coolify`
 sem saída. O usuário IAM não dá para conferir com o profile `lab`: a
 boundary não deixa o `lab-terraform` ler usuários (`GetUser` e `ListUsers`

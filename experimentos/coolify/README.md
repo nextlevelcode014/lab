@@ -23,13 +23,13 @@ Roda numa **VM** (900, `lab-coolify`), não em LXC: Docker em LXC precisa de
 ```bash
 cd experimentos/coolify/terraform
 cp terraform.tfvars.example terraform.tfvars   # token do lab@pve + sua chave pública
-terraform init
-terraform plan
-terraform apply
+tofu init
+tofu plan
+tofu apply
 ```
 
 O `apply` espera o qemu-guest-agent responder (até 15 min no primeiro boot).
-Confira: `terraform output ip` mostra `10.60.0.100` (o IP sai do VMID).
+Confira: `tofu output ip` mostra `10.60.0.100` (o IP sai do VMID).
 
 ```bash
 cd ../ansible
@@ -53,7 +53,7 @@ qualquer `*.ts.net`, e o painel só fala HTTP.
 
 ```bash
 cd experimentos/coolify/terraform
-terraform destroy
+tofu destroy
 ssh-keygen -R 10.60.0.100   # a VM recriada volta no mesmo IP, com host key nova
 ```
 

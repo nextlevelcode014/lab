@@ -82,10 +82,10 @@ aprovação. O host Proxmox precisa ter template Ubuntu 26.04 e `vmbr2` já pron
 De `terraform/`:
 
 ```bash
-terraform init
-terraform fmt -check -recursive
-terraform validate
-terraform plan -out=ensaio.tfplan
+tofu init
+tofu fmt -check -recursive
+tofu validate
+tofu plan -out=ensaio.tfplan
 ```
 
 Confira: apenas `proxmox_virtual_environment_container.dns_test` e
@@ -94,7 +94,7 @@ destruição. Verifique que o VMID continua livre antes de aplicar:
 
 ```bash
 ssh root@proxmox 'test ! -e /etc/pve/lxc/902.conf && test ! -e /etc/pve/qemu-server/902.conf'
-terraform apply ensaio.tfplan
+tofu apply ensaio.tfplan
 ```
 
 Confira: LXC criado **parado**. Aplicar somente no 902 as flags reservadas ao root:
@@ -254,9 +254,9 @@ fora do Git.
 Com autorização de limpeza, de `terraform/`:
 
 ```bash
-terraform plan -destroy -out=limpeza.tfplan
-terraform apply limpeza.tfplan
-terraform state list
+tofu plan -destroy -out=limpeza.tfplan
+tofu apply limpeza.tfplan
+tofu state list
 ssh root@proxmox 'test ! -e /etc/pve/lxc/902.conf'
 ```
 

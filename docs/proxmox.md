@@ -1,7 +1,7 @@
 # Proxmox: pool, usuário e token do lab
 
 O lab cria VMs com o usuário `lab@pve`, que só tem permissão no pool `lab`.
-Um `terraform destroy` errado aqui não enxerga os guests da produção, que
+Um `tofu destroy` errado aqui não enxerga os guests da produção, que
 ficam fora do pool.
 
 Tudo abaixo roda **uma vez**, como `root` no Proxmox. Não dá para automatizar

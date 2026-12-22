@@ -24,7 +24,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMERO: ${{ github.event.pull_request.number }}
           LAB_GIT_URL: https://forge.nextlevelcode.pro/nextlevelcode/lab.git
-          RUNNER_IMAGE_DIGEST: sha256:3c5b4fdee2e6f20062859c05b69415fbe81287f40ebfd311de88b69a947a776d
+          RUNNER_IMAGE_DIGEST: sha256:9dc01e03a7956190a5fd99e4b73a37c9cdd372347d22d021553f3c91a112a23d
           GIT_CONFIG_NOSYSTEM: "1"
           GIT_CONFIG_GLOBAL: /dev/null
           GIT_TERMINAL_PROMPT: "0"
@@ -56,7 +56,7 @@ jobs:
             printf 'Checkout conferido: %s\n' "$HEAD_SHA"
             cd "$repo"
             python3 --version
-            terraform version
+            tofu version
             ansible-playbook --version
             python3 verificar.py pr "$BASE_SHA" "$HEAD_SHA" \
               --colecoes /usr/share/ansible/collections

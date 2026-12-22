@@ -30,17 +30,17 @@ De `experimentos/docker-mailserver/terraform`:
 ```bash
 cp -n terraform.tfvars.example terraform.tfvars
 ${EDITOR:-vi} terraform.tfvars
-terraform init
-terraform plan -out=mailserver.tfplan
-terraform show mailserver.tfplan
+tofu init
+tofu plan -out=mailserver.tfplan
+tofu show mailserver.tfplan
 ```
 
 Confira que o plano só cria a VM 903 na `vmbr2` e o recurso do inventário
 Ansible. Mantenha o plano e o arquivo de variáveis fora do Git.
 
 ```bash
-terraform apply mailserver.tfplan
-terraform output -raw ip
+tofu apply mailserver.tfplan
+tofu output -raw ip
 ```
 
 Confira o IP `10.60.0.103`. De `experimentos/docker-mailserver/ansible`:
@@ -192,11 +192,11 @@ também as caixas, os certificados, o backup local e os arquivos restaurados
 na VM. Exporte antes qualquer evidência sanitizada que queira guardar.
 
 ```bash
-terraform state list
-terraform plan -destroy -out=mailserver-destruir.tfplan
-terraform show mailserver-destruir.tfplan
-terraform apply mailserver-destruir.tfplan
-terraform state list
+tofu state list
+tofu plan -destroy -out=mailserver-destruir.tfplan
+tofu show mailserver-destruir.tfplan
+tofu apply mailserver-destruir.tfplan
+tofu state list
 ```
 
 Confirme que o plano destrói somente os recursos deste experimento e que o

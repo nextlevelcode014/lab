@@ -1,11 +1,24 @@
-# This file is maintained automatically by "terraform init".
+# This file is maintained automatically by "tofu init".
 # Manual edits may be lost in future updates.
 
-provider "registry.terraform.io/ansible/ansible" {
+provider "registry.opentofu.org/ansible/ansible" {
   version     = "1.3.0"
   constraints = "1.3.0"
   hashes = [
+    "h1:++sMkzJp/rRpYnRuOAimyWGJWKTdnAP1TiZhnE0aGtg=",
+    "h1:+WRx+27aKzFxn9HTbfKZCxZY8bfBVvPNJFSmjxP0A3o=",
+    "h1:6h7x0hzYbENATMI/685ekC2VKNaTFQzSmbSQQC0Nics=",
+    "h1:7YS6Q5SrCNhihcyVbaI7ZZ6o90imbO7zrp+g2nDPCRM=",
+    "h1:9j6YEqYRCuxQZGF1GCcTyCFcK+UECcnerX7po05kmlo=",
+    "h1:9tOYF6zF3ehseoukP2IgFAAOMCInAzeZ5y67xfMfx9U=",
+    "h1:C077JnnSvQD5NOwbTBRL0OMyfr/5TYDmud8g0Rcb0jA=",
     "h1:Ki8m3lAW3l6f6tPktHiyecEzOydKACJv/vMriuLDWhE=",
+    "h1:Qx8tn8IqmKXsU0joap0dtZto3Qdkv8g3e0q9sEtV0l8=",
+    "h1:WDBkj+W8eZ2hUqmnztxNNNWb9d+JdOC6mkimFeSPDdk=",
+    "h1:X2gqMF6zc+J5VxAkJGwxOO6XXNWpX+8m6MRVETzKr2g=",
+    "h1:cvso0wxGuHQeZMIFEttJpCANttN5FNU2K2klTNSWH4k=",
+    "h1:psTkbugOicO6LTG3b1b9ibHi5JiYwSzE+Skdg+ov3Yo=",
+    "h1:vCfpopBX8sQ5j2foy1iig58wmdvnHm/11zym8bYML20=",
     "zh:0307c80c6a890b629e866318688ac6c73acd99dfd61c371e9036feb001baff45",
     "zh:28bddf36dce285d79391b7bbceae08e33533da4412f9c9434eb769a1e75c3992",
     "zh:3979596203cc64fd602a1e03cca198c2071f85ec29bf8c8816b35cc74b271411",
@@ -24,11 +37,23 @@ provider "registry.terraform.io/ansible/ansible" {
   ]
 }
 
-provider "registry.terraform.io/hetznercloud/hcloud" {
+provider "registry.opentofu.org/hetznercloud/hcloud" {
   version     = "1.70.0"
   constraints = "~> 1.52"
   hashes = [
     "h1:+nY9Xo3ZB2vlA7uu0ZTvrMqecI6FrYNwVu3k9/t1bqg=",
+    "h1:29eIqhG8FBfJguxHUpIOoEvgZyEd2cHIvKi0fV7cnSk=",
+    "h1:DM3isqmJje9o1YQSZuX9j9DvC78nwmjmcBFjJs1R120=",
+    "h1:Kq6e2yW9Vk9qqW0po/xx6oiQV/puXzSCfEssYt0KwEY=",
+    "h1:Sypb6YVdXAvNlQNCJaxingPkz2A8g4S5EB6siQU/Lcs=",
+    "h1:Vs2znT3zQ0+CIAr9v/KRiest5ibjGsBCoTNEikJ/ygg=",
+    "h1:WyDAuMtbG1HvPacsfu0XEcXoYL2TNRqaH5I+kxQ+eqk=",
+    "h1:fDXwl7ysDf9gpEs9KtthbbVIuXgXEaC6p1jXKNdRIt0=",
+    "h1:jkYnglXYJM4SZk07O0VUatB5nvdrqMgbKqcaIVRUnxU=",
+    "h1:nhyNLzlSqmszYeEBKOswVEUa9DXhn44CA1uMaLdaB7w=",
+    "h1:sbH3TWrN76YxSGz9gJHrdZlhGkn+w1OD53np1gJ4cBs=",
+    "h1:waIQQBAxO8x0tcLrDsTlM/fjGRtTpff3EO/JcHDp210=",
+    "h1:yTHBMy3YwZvZhkpZdJbyUKpUr2yOiGd3TQYVXuWQfGw=",
     "zh:0f5e78e1ca0d8bb2a220c84dcd51f6b2ea82365a6ed757875f18d6f28b137bbe",
     "zh:1113a271be7b0a7242815dc201f8d04eaeb78e3049ba3828d3005cbfe7314c71",
     "zh:172fc561f73e569ef3ffed6f40f2b35fa7ab6ddbfffc753ddd7a301ed9aadfb4",

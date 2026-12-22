@@ -40,13 +40,13 @@ podem tocar na rede real: veja [Rede só do lab](#rede-só-do-lab-vms-906908).
 ```bash
 cd experimentos/nostr-vpn/terraform
 cp terraform.tfvars.example terraform.tfvars   # token do lab@pve + sua chave pública
-terraform init
-terraform plan
-terraform apply
+tofu init
+tofu plan
+tofu apply
 ```
 
 O `apply` espera o qemu-guest-agent responder (até 15 min no primeiro boot).
-Confira: `terraform output ip` mostra `10.60.0.104` (o IP sai do VMID).
+Confira: `tofu output ip` mostra `10.60.0.104` (o IP sai do VMID).
 
 ```bash
 cd ../ansible
@@ -135,7 +135,7 @@ e num grupo próprio do inventário, `nvpn_lab`.
 
 ```bash
 cd experimentos/nostr-vpn/terraform
-terraform plan
+tofu plan
 ```
 
 Confira: com a 904 já no ar, o plan mostra só `6 to add, 0 to change, 0 to
@@ -143,8 +143,8 @@ destroy` (três VMs e três `ansible_host`). Qualquer `~` ou `-` na 904 é
 motivo para parar.
 
 ```bash
-terraform apply
-terraform output rede_lab   # admin .106, membro .107, alvo .108
+tofu apply
+tofu output rede_lab   # admin .106, membro .107, alvo .108
 ```
 
 O `apply` leva uns 15 min: o cloud-init das três faz `dist-upgrade` ao
@@ -288,8 +288,8 @@ com `timedatectl` antes do teste seguinte.
 
 ```bash
 cd experimentos/nostr-vpn/terraform
-terraform plan -destroy -target=module.rede_lab -target=ansible_host.rede_lab
-terraform destroy -target=module.rede_lab -target=ansible_host.rede_lab
+tofu plan -destroy -target=module.rede_lab -target=ansible_host.rede_lab
+tofu destroy -target=module.rede_lab -target=ansible_host.rede_lab
 for x in 106 107 108; do ssh-keygen -R 10.60.0.$x; done
 ```
 
@@ -303,7 +303,7 @@ vão junto com as VMs. A rede do lab não tem nada fora delas (o admin é a
 
 ```bash
 cd experimentos/nostr-vpn/terraform
-terraform destroy
+tofu destroy
 ssh-keygen -R 10.60.0.104   # a VM recriada volta no mesmo IP, com host key nova
 ```
 

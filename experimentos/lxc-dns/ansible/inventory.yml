@@ -1,3 +1,5 @@
 # State próprio deste experimento; rode de dentro de ansible/.
 plugin: cloud.terraform.terraform_provider
 project_path: ../terraform
+# Caminho absoluto: o plugin resolveria `tofu` como arquivo no cwd.
+binary_path: /usr/bin/tofu

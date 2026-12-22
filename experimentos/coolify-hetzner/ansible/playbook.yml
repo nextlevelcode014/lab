@@ -72,7 +72,7 @@
           - ghcr_user is defined
           - ghcr_user | length > 0
         fail_msg: >-
-          Defina ghcr_user no terraform.tfvars e rode terraform apply, ou
+          Defina ghcr_user no terraform.tfvars e rode tofu apply, ou
           passe -e ghcr_user=<usuario-github>.
         quiet: true
 

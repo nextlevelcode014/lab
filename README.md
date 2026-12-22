@@ -1,6 +1,6 @@
 # lab
 
-Laboratório da NextLevelCode: Terraform e Ansible para testar coisas que **não
+Laboratório da NextLevelCode: OpenTofu e Ansible para testar coisas que **não
 são a infra de produção** (essa mora no repo `infra`). Aqui
 tudo é descartável: cada experimento sobe, é testado e é destruído.
 
