@@ -25,6 +25,7 @@ CONSUMIDORES_PROXMOX = {
     EXPERIMENTOS / "audiobookshelf",
     EXPERIMENTOS / "coolify",
     EXPERIMENTOS / "docker-mailserver",
+    EXPERIMENTOS / "nostr-vpn",
     EXPERIMENTOS / "observabilidade",
 }
 DNS = EXPERIMENTOS / "lxc-dns"

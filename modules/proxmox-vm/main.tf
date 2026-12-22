@@ -7,8 +7,9 @@ locals {
   # é mudar lá. VMID 900-999 vira 10.60.0.100-199.
   ipv4    = "10.60.0.${var.vm_id - 800}"
   gateway = "10.60.0.1"
-  # Na vmbr2 não há DNS de roteador. Quad9, como os LXCs da produção; a VM
-  # que entra na tailnet passa a usar o MagicDNS.
+  # Na vmbr2 não há DNS de roteador. Este é só o bootstrap: o playbook do
+  # experimento põe Quad9 e Cloudflare por TLS, e a VM na tailnet não usa o
+  # DNS dela (`--accept-dns=false`).
   dns_servers = ["9.9.9.9", "149.112.112.112"]
 }
 

@@ -36,7 +36,7 @@ Use os [checks locais](docs/verificacoes-locais.md) para verificar a revisão do
 
 As instruções dos agentes estão no [AGENTS.md](AGENTS.md), com orientações
 para [experimentos](experimentos/AGENTS.md) e [módulos](modules/AGENTS.md).
-O [contrato comum de risco e evidências](https://forge.nextlevelcode.pro/nextlevelcode/infra/src/commit/ac72e0a78b42f9c1779dafc578904da16dda4659/docs/fluxo-de-mudanca.md)
+O [contrato comum de risco e evidências](https://forge.nextlevelcode.pro/nextlevelcode/infra/src/commit/8ad4d6c7fe6444d599fc69bdd25a06b87536a41e/docs/fluxo-de-mudanca.md)
 define como registrar a reprodução, o código testado e os limites de um ensaio.
 Mudanças passam por branch, PR e squash merge manual pelo responsável.
 

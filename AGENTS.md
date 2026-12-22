@@ -88,8 +88,10 @@ cd ../ansible && ansible-playbook playbook.yml
 ```
 
 Antes de commitar: `terraform fmt -recursive` e `terraform validate` no
-experimento com código Terraform alterado. Escolha as verificações conforme
-o efeito; uma revisão documental não exige provisionar ambientes.
+experimento com código Terraform alterado. Depois do commit e antes do
+push: `python3 verificar.py pr origin/main HEAD`, o mesmo que a CI roda
+(`docs/verificacoes-locais.md`). Escolha as demais verificações conforme o
+efeito; uma revisão documental não exige provisionar ambientes.
 
 ## Acompanhamento do trabalho por etapas
 
@@ -112,7 +114,7 @@ o efeito; uma revisão documental não exige provisionar ambientes.
 
 ## Fluxo e evidências
 
-Siga o [contrato de risco e evidências do infra](https://forge.nextlevelcode.pro/nextlevelcode/infra/src/commit/ac72e0a78b42f9c1779dafc578904da16dda4659/docs/fluxo-de-mudanca.md),
+Siga o [contrato de risco e evidências do infra](https://forge.nextlevelcode.pro/nextlevelcode/infra/src/commit/8ad4d6c7fe6444d599fc69bdd25a06b87536a41e/docs/fluxo-de-mudanca.md),
 na revisão identificada pelo link. Não copie suas regras para este repositório.
 Os critérios de uso de `grill-me`, `engineering:debug` e
 `engineering:code-review` estão na seção “Uso das skills” desse contrato.
