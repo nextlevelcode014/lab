@@ -20,13 +20,18 @@ IPS_GENERICOS = {"100.100.100.100", "100.127.255.255"}
 FIXTURES_DNS = {"b/experimentos/lxc-dns/ansible/roles/lxc_dns/tests/integracao.py"}
 EXPERIMENTOS = Path("experimentos")
 ROADMAP = EXPERIMENTOS / "roadmap-terraform"
-MODULO_PROXMOX = Path("modules/proxmox-vm")
-CONSUMIDORES_PROXMOX = {
-    EXPERIMENTOS / "audiobookshelf",
-    EXPERIMENTOS / "coolify",
-    EXPERIMENTOS / "docker-mailserver",
-    EXPERIMENTOS / "nostr-vpn",
-    EXPERIMENTOS / "observabilidade",
+# Módulo => experimentos que o usam, verificados junto quando ele muda.
+CONSUMIDORES = {
+    Path("modules/aws-rede"): {
+        EXPERIMENTOS / "aws-base",
+    },
+    Path("modules/proxmox-vm"): {
+        EXPERIMENTOS / "audiobookshelf",
+        EXPERIMENTOS / "coolify",
+        EXPERIMENTOS / "docker-mailserver",
+        EXPERIMENTOS / "nostr-vpn",
+        EXPERIMENTOS / "observabilidade",
+    },
 }
 DNS = EXPERIMENTOS / "lxc-dns"
 EXEMPLO_CI = EXPERIMENTOS / "coolify-hetzner/exemplo-ci"
@@ -138,11 +143,12 @@ def sintaxe(pasta, playbooks, ambiente):
 
 def selecionar(copia, caminhos, perfil):
     experimentos = set()
-    modulo_proxmox = False
+    modulos = set()
     exemplo_ci = False
     inicio_aws = False
     todos = perfil == "completo"
     for caminho in caminhos:
+        modulo = next((m for m in CONSUMIDORES if caminho.is_relative_to(m)), None)
         if caminho == Path("verificar.py") or caminho.is_relative_to(WORKFLOWS):
             todos = True
             continue
@@ -155,9 +161,9 @@ def selecionar(copia, caminhos, perfil):
             continue
         if caminho == INICIO_AWS:
             inicio_aws = True
-        elif caminho.is_relative_to(MODULO_PROXMOX):
-            modulo_proxmox = True
-            experimentos.update(CONSUMIDORES_PROXMOX)
+        elif modulo:
+            modulos.add(modulo)
+            experimentos.update(CONSUMIDORES[modulo])
         elif caminho.is_relative_to(EXEMPLO_CI):
             exemplo_ci = True
         elif caminho.is_relative_to(ROADMAP) and len(caminho.parts) > 4:
@@ -178,15 +184,15 @@ def selecionar(copia, caminhos, perfil):
             if pasta.is_dir() and pasta.name != ROADMAP.name
         )
         experimentos.update(pasta.relative_to(copia) for pasta in (copia / ROADMAP).iterdir() if pasta.is_dir())
-        return experimentos, True, True, True
-    return experimentos, modulo_proxmox, exemplo_ci, inicio_aws
+        return experimentos, set(CONSUMIDORES), True, True
+    return experimentos, modulos, exemplo_ci, inicio_aws
 
 
 def verificar(copia, caminhos, args, temporario, ambiente):
-    experimentos, modulo_proxmox, exemplo_ci, inicio_aws = selecionar(copia, caminhos, args.perfil)
+    experimentos, modulos, exemplo_ci, inicio_aws = selecionar(copia, caminhos, args.perfil)
     print("Experimentos:", ", ".join(map(str, sorted(experimentos))) or "sem alteração", flush=True)
     roots = set()
-    formatos = {MODULO_PROXMOX} if modulo_proxmox else set()
+    formatos = {modulo for modulo in modulos if (copia / modulo).is_dir()}
     for experimento in sorted(experimentos):
         pasta = copia / experimento
         if not pasta.exists():

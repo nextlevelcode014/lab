@@ -54,4 +54,5 @@ repositório estão nos arquivos versionados acima.
 | [observabilidade](experimentos/observabilidade/README.md) | Proxmox (VM 905) | Prometheus e Grafana: métricas de taxa, erros e latência de duas apps com falha injetada |
 | [nostr-vpn](experimentos/nostr-vpn/README.md) | Proxmox (VMs 904, 906–908) | nvpn como segundo nó de uma rede mesh (904) e uma rede nvpn só do lab, com admin próprio, para testes destrutivos (906–908) |
 | [audiobookshelf](experimentos/audiobookshelf/README.md) | Proxmox (VM 901) | Audiobookshelf: biblioteca, app no celular e backup que volta |
+| [aws-base](experimentos/aws-base/README.md) | AWS (`eu-central-1`) | A base da AWS em etapas: VPC em duas zonas, e depois EC2, IAM role, ALB e Auto Scaling |
 | [roadmap-terraform](experimentos/roadmap-terraform/README.md) | Local ou Proxmox (VMs 990–999) | Exercícios do roadmap.sh de Terraform, um por tópico |
