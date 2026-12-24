@@ -17,3 +17,7 @@ output "security_group_maquina" {
 output "maquina" {
   value = aws_instance.maquina.id
 }
+
+output "servico" {
+  value = "http://${aws_lb.servico.dns_name}"
+}

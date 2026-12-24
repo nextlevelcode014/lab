@@ -8,7 +8,7 @@ etapa entra aqui quando é feita.
 | 1. Rede | VPC, sub-redes em duas zonas, rotas, internet gateway, security group | pronta |
 | 2. EC2 | máquina com shell pelo Session Manager | pronta |
 | 3. IAM role | máquina que lê um bucket sem chave gravada nela | pronta |
-| 4. ALB e Auto Scaling | serviço que sobrevive à perda de uma máquina | a fazer |
+| 4. ALB e Auto Scaling | serviço que sobrevive à perda de uma máquina | pronta |
 | 5. Quebrar de propósito | o sintoma de cada falha | a fazer |
 
 ## A rede
@@ -83,6 +83,32 @@ criar a sua com o mesmo código e state próprio.
 - **Em produção**, um gateway endpoint levaria o tráfego do S3 por dentro da
   AWS, sem depender do internet gateway. Ele não é cobrado.
 
+## O serviço
+
+```
+ internet ──80──> ALB (zonas a e b)
+                   │ 8080, só a partir do security group do ALB
+          ┌────────┴────────┐
+     máquina, zona a   máquina, zona b
+          └────────┬────────┘
+      Auto Scaling: mantém 2, no máximo 3
+```
+
+- **Quem faz o quê:** o ALB só manda tráfego para máquina aprovada no health
+  check; o Auto Scaling troca a reprovada. Um tira do ar, o outro repõe.
+- **O security group da aplicação cita o do ALB**, e não um IP. A máquina tem
+  IP público, mas a 8080 não responde por ele.
+- **`health_check_type = "ELB"`:** no padrão, o Auto Scaling só vê se a máquina
+  está ligada. Assim, o serviço travado também conta como falha.
+- **A máquina é descartável.** O `user_data` do launch template a monta inteira
+  no boot. Mudar a receita troca as máquinas, uma por vez, e a nova sobe antes
+  de a antiga sair.
+- **O máximo é folga, não meta:** a terceira vaga serve à troca. Crescer com a
+  carga pediria uma scaling policy, que esta etapa não tem.
+- **Em produção**, o ALB atenderia em HTTPS, com a 80 só redirecionando; as
+  máquinas iriam na sub-rede privada; e o serviço teria uma role própria, em
+  vez de usar a da máquina avulsa.
+
 ## Antes
 
 - O `lab-terraform` criado e o perfil `lab` configurado
@@ -92,13 +118,16 @@ criar a sua com o mesmo código e state próprio.
 - **Custo da etapa 2:** a máquina, o IP público e o disco são cobrados
   enquanto existem. Máquina parada ainda paga o disco: ao terminar, destrua.
 - **Custo da etapa 3:** centavos por mês, no máximo: são dois arquivos de texto.
+- **Custo da etapa 4:** é a mais cara. O ALB cobra por hora mesmo sem tráfego, e
+  somam-se duas máquinas e quatro IPs públicos (um do ALB em cada zona e um por
+  máquina). Suba, confira e destrua no mesmo dia.
 
 ## Subir
 
 ```bash
 cd experimentos/aws-base/terraform
 tofu init
-tofu plan     # do zero: 27 to add; com as etapas 1 e 2 no ar: 7 to add
+tofu plan     # do zero: 38 to add; com as etapas 1 a 3 no ar: 11 to add
 tofu apply
 ```
 
@@ -162,6 +191,45 @@ aws s3 ls s3://lab-aws-base-outro-$conta                # outro bucket
 echo x | aws s3 cp - s3://lab-aws-base-dados-$conta/x   # gravar no que ela só lê
 ```
 
+### Serviço
+
+O `apply` leva alguns minutos: ele só termina com as duas máquinas aprovadas
+pelo ALB. De dentro de `terraform/`, deixe este laço num terminal:
+
+```bash
+url=$(tofu output -raw servico)
+while sleep 1; do curl -sf -m 2 "$url" | grep maquina || echo falhou; done
+```
+
+As linhas alternam entre duas máquinas, uma em cada zona. Em outro terminal,
+encerre uma delas, com o id que aparece no laço:
+
+```bash
+aws ec2 terminate-instances --profile lab --instance-ids <id>
+```
+
+- Podem aparecer alguns `falhou`, até o ALB parar de mandar tráfego para ela.
+- Depois, só a outra máquina responde, e o serviço continua no ar.
+- Em poucos minutos, um id novo entra no laço, na zona da que saiu.
+
+O motivo de cada troca, como o Auto Scaling a registrou:
+
+```bash
+aws autoscaling describe-scaling-activities --profile lab \
+  --auto-scaling-group-name lab-aws-base-servico \
+  --query 'Activities[].[StartTime,Description,Cause]' --output json
+```
+
+E a máquina não atende direto. Com o IP público de uma delas, o `curl` termina
+em timeout:
+
+```bash
+aws ec2 describe-instances --profile lab \
+  --filters Name=tag:Name,Values=lab-aws-base-servico Name=instance-state-name,Values=running \
+  --query 'Reservations[].Instances[].[InstanceId,PublicIpAddress]' --output json
+curl -m 5 http://<ip>:8080
+```
+
 ### No fim de tudo
 
 Um segundo `tofu plan` deve responder `No changes`.
@@ -175,6 +243,8 @@ tofu destroy
 Confira que não sobrou nada (a resposta de cada um é `[]`):
 
 ```bash
+aws elbv2 describe-load-balancers --profile lab --query 'LoadBalancers[?LoadBalancerName==`lab-aws-base`].LoadBalancerName' --output json
+aws autoscaling describe-auto-scaling-groups --profile lab --query 'AutoScalingGroups[?AutoScalingGroupName==`lab-aws-base-servico`].AutoScalingGroupName' --output json
 aws ec2 describe-volumes --profile lab --filters Name=tag:env,Values=lab --query 'Volumes[].VolumeId' --output json
 aws ec2 describe-vpcs --profile lab --filters Name=tag:env,Values=lab --query 'Vpcs[].VpcId' --output json
 aws s3api list-buckets --profile lab --query 'Buckets[?starts_with(Name, `lab-aws-base-`)].Name' --output json
