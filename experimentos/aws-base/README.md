@@ -7,7 +7,7 @@ etapa entra aqui quando é feita.
 |---|---|---|
 | 1. Rede | VPC, sub-redes em duas zonas, rotas, internet gateway, security group | pronta |
 | 2. EC2 | máquina com shell pelo Session Manager | pronta |
-| 3. IAM role | máquina que lê um bucket sem chave gravada nela | a fazer |
+| 3. IAM role | máquina que lê um bucket sem chave gravada nela | pronta |
 | 4. ALB e Auto Scaling | serviço que sobrevive à perda de uma máquina | a fazer |
 | 5. Quebrar de propósito | o sintoma de cada falha | a fazer |
 
@@ -65,6 +65,24 @@ criar a sua com o mesmo código e state próprio.
 - **Em produção**, a máquina iria na sub-rede privada, e o conteúdo das sessões
   iria para um log.
 
+## A role
+
+```
+                                       policy da role  teto (lab-boundary)
+ máquina ──lê────> lab-aws-base-dados  permite         permite               → lê
+         ──lê────> lab-aws-base-outro  não cita        permite               → negado
+         ──grava─> lab-aws-base-dados  não cita        permite               → negado
+```
+
+- **O acesso é a interseção.** O teto alcança todo `lab-*`; a policy pede um
+  bucket só. Vale o que os dois permitem.
+- **Dois níveis no S3:** `ListBucket` é no bucket, `GetObject` é no objeto
+  (`bucket/*`).
+- **A permissão muda com a máquina ligada.** A role é avaliada a cada chamada:
+  não precisa reiniciar nem recriar nada.
+- **Em produção**, um gateway endpoint levaria o tráfego do S3 por dentro da
+  AWS, sem depender do internet gateway. Ele não é cobrado.
+
 ## Antes
 
 - O `lab-terraform` criado e o perfil `lab` configurado
@@ -73,13 +91,14 @@ criar a sua com o mesmo código e state próprio.
   security group não são cobrados.
 - **Custo da etapa 2:** a máquina, o IP público e o disco são cobrados
   enquanto existem. Máquina parada ainda paga o disco: ao terminar, destrua.
+- **Custo da etapa 3:** centavos por mês, no máximo: são dois arquivos de texto.
 
 ## Subir
 
 ```bash
 cd experimentos/aws-base/terraform
 tofu init
-tofu plan     # do zero: 20 to add; com a etapa 1 no ar: 4 to add
+tofu plan     # do zero: 27 to add; com as etapas 1 e 2 no ar: 7 to add
 tofu apply
 ```
 
@@ -124,6 +143,27 @@ aws ec2 describe-security-groups --profile lab \
   --query 'SecurityGroups[].IpPermissions[]' --output json
 ```
 
+### Role
+
+No shell da máquina, pelo Session Manager:
+
+```bash
+aws sts get-caller-identity --query Arn --output text   # ...:assumed-role/lab-aws-base-maquina/i-...
+aws configure list                                      # access_key com o tipo iam-role: nada gravado
+conta=$(aws sts get-caller-identity --query Account --output text)
+aws s3 ls s3://lab-aws-base-dados-$conta                # mostra ola.txt
+aws s3 cp s3://lab-aws-base-dados-$conta/ola.txt -      # ola do bucket dados
+```
+
+E o que deve falhar, com `AccessDenied`:
+
+```bash
+aws s3 ls s3://lab-aws-base-outro-$conta                # outro bucket
+echo x | aws s3 cp - s3://lab-aws-base-dados-$conta/x   # gravar no que ela só lê
+```
+
+### No fim de tudo
+
 Um segundo `tofu plan` deve responder `No changes`.
 
 ## Destruir
@@ -137,4 +177,5 @@ Confira que não sobrou nada (a resposta de cada um é `[]`):
 ```bash
 aws ec2 describe-volumes --profile lab --filters Name=tag:env,Values=lab --query 'Volumes[].VolumeId' --output json
 aws ec2 describe-vpcs --profile lab --filters Name=tag:env,Values=lab --query 'Vpcs[].VpcId' --output json
+aws s3api list-buckets --profile lab --query 'Buckets[?starts_with(Name, `lab-aws-base-`)].Name' --output json
 ```
