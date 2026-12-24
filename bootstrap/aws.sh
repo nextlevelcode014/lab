@@ -3,15 +3,21 @@
 # CloudShell logado como admin: criar usuário e policy exige IAM de admin, que
 # o próprio lab não tem, de propósito. Pode rodar de novo: atualiza as policies.
 #
+#   bash aws.sh            cria ou atualiza
+#   bash aws.sh conferir   pergunta ao simulador do IAM se as travas valem
+#
 # O que sai daqui:
-#   - lab-boundary: teto de todo usuário que o Terraform do lab criar. Só
-#     buckets lab-*. Mesmo que o Terraform escreva "Action": "*" num usuário,
-#     o que vale é a interseção com este teto.
-#   - lab-terraform: o usuário do Terraform do lab. Mexe em buckets lab-* e
-#     cria usuários em /lab/, mas só se anexar o lab-boundary; sem isso ele
-#     poderia criar um admin e usar a chave dele.
+#   - lab-boundary: teto de todo usuário e de toda role que o Terraform do lab
+#     criar. Só buckets lab-* e o canal do Session Manager. Mesmo que o
+#     Terraform escreva "Action": "*", o que vale é a interseção com este teto.
+#     O teto não concede nada: a policy da role ainda precisa pedir.
+#   - lab-terraform: o usuário do Terraform do lab. Mexe em buckets lab-*, em
+#     rede, EC2, ALB e Auto Scaling de uma região só, e cria usuários e roles
+#     em /lab/, mas só se anexar o lab-boundary; sem isso ele poderia criar um
+#     admin e usar a chave dele, ou entregar a role de admin a uma máquina sua.
 set -euo pipefail
 
+regiao=eu-central-1
 conta=$(aws sts get-caller-identity --query Account --output text)
 boundary="arn:aws:iam::${conta}:policy/lab/lab-boundary"
 
@@ -30,12 +36,28 @@ boundary_doc=$(cat <<'EOF'
       "Effect": "Allow",
       "Action": ["s3:GetObject", "s3:GetObjectVersion", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"],
       "Resource": "arn:aws:s3:::lab-*/*"
+    },
+    {
+      "Sid": "SessionManager",
+      "Effect": "Allow",
+      "Action": [
+        "ssm:UpdateInstanceInformation",
+        "ssmmessages:CreateControlChannel", "ssmmessages:CreateDataChannel",
+        "ssmmessages:OpenControlChannel", "ssmmessages:OpenDataChannel"
+      ],
+      "Resource": "*"
     }
   ]
 }
 EOF
 )
 
+# RedeEComputacao libera por região, sem filtrar por tag: boa parte das ações
+# de rede não aceita condição de tag. Só serve porque a conta é do lab; numa
+# conta dividida, o lab alcançaria as máquinas dos outros.
+#
+# EntregarRoleSoDoLabAoEC2 é a outra metade do teto. Sem o limite no Resource,
+# o lab-terraform ligaria a uma máquina uma role que já existe e é mais forte.
 terraform_doc=$(cat <<EOF
 {
   "Version": "2012-10-17",
@@ -70,10 +92,74 @@ terraform_doc=$(cat <<EOF
       "Resource": "arn:aws:iam::${conta}:user/lab/*"
     },
     {
+      "Sid": "RolesDoLabSoComBoundary",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateRole", "iam:PutRolePermissionsBoundary", "iam:UpdateAssumeRolePolicy",
+        "iam:PutRolePolicy", "iam:DeleteRolePolicy",
+        "iam:AttachRolePolicy", "iam:DetachRolePolicy"
+      ],
+      "Resource": "arn:aws:iam::${conta}:role/lab/*",
+      "Condition": {"StringEquals": {"iam:PermissionsBoundary": "${boundary}"}}
+    },
+    {
+      "Sid": "RolesDoLab",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetRole", "iam:DeleteRole", "iam:UpdateRole", "iam:TagRole", "iam:UntagRole", "iam:ListRoleTags",
+        "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole"
+      ],
+      "Resource": "arn:aws:iam::${conta}:role/lab/*"
+    },
+    {
+      "Sid": "InstanceProfilesDoLab",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateInstanceProfile", "iam:DeleteInstanceProfile", "iam:GetInstanceProfile",
+        "iam:AddRoleToInstanceProfile", "iam:RemoveRoleFromInstanceProfile",
+        "iam:TagInstanceProfile", "iam:UntagInstanceProfile", "iam:ListInstanceProfileTags"
+      ],
+      "Resource": "arn:aws:iam::${conta}:instance-profile/lab/*"
+    },
+    {
+      "Sid": "EntregarRoleSoDoLabAoEC2",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::${conta}:role/lab/*",
+      "Condition": {"StringEquals": {"iam:PassedToService": "ec2.amazonaws.com"}}
+    },
+    {
+      "Sid": "RolesInternasDoALBEDoAutoScaling",
+      "Effect": "Allow",
+      "Action": "iam:CreateServiceLinkedRole",
+      "Resource": "arn:aws:iam::${conta}:role/aws-service-role/*",
+      "Condition": {"StringEquals": {"iam:AWSServiceName": ["elasticloadbalancing.amazonaws.com", "autoscaling.amazonaws.com"]}}
+    },
+    {
+      "Sid": "RedeEComputacao",
+      "Effect": "Allow",
+      "Action": ["ec2:*", "elasticloadbalancing:*", "autoscaling:*"],
+      "Resource": "*",
+      "Condition": {"StringEquals": {"aws:RequestedRegion": "${regiao}"}}
+    },
+    {
+      "Sid": "SoInstanciaPequena",
+      "Effect": "Deny",
+      "Action": "ec2:RunInstances",
+      "Resource": "arn:aws:ec2:*:*:instance/*",
+      "Condition": {"StringNotEquals": {"ec2:InstanceType": ["t3.micro", "t3.small", "t4g.micro", "t4g.small"]}}
+    },
+    {
+      "Sid": "NuncaReservarCapacidade",
+      "Effect": "Deny",
+      "Action": ["ec2:Purchase*", "ec2:AllocateHosts", "ec2:CreateCapacityReservation*"],
+      "Resource": "*"
+    },
+    {
       "Sid": "NuncaTirarOuMudarOTeto",
       "Effect": "Deny",
       "Action": [
-        "iam:DeleteUserPermissionsBoundary",
+        "iam:DeleteUserPermissionsBoundary", "iam:DeleteRolePermissionsBoundary",
         "iam:CreatePolicyVersion", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion", "iam:DeletePolicy"
       ],
       "Resource": "*"
@@ -83,30 +169,92 @@ terraform_doc=$(cat <<EOF
 EOF
 )
 
-if aws iam get-policy --policy-arn "$boundary" >/dev/null 2>&1; then
-  # Uma policy gerenciada guarda até 5 versões: apaga as antigas antes.
-  for v in $(aws iam list-policy-versions --policy-arn "$boundary" \
-      --query 'Versions[?!IsDefaultVersion].VersionId' --output text); do
-    aws iam delete-policy-version --policy-arn "$boundary" --version-id "$v"
+# simula <allowed|negado> <descrição> <ação> <recurso> [chave=valor ...]
+simula() {
+  local espera=$1 descricao=$2 acao=$3 recurso=$4 decisao par
+  shift 4
+  local contexto=()
+  for par in "$@"; do
+    contexto+=("ContextKeyName=${par%%=*},ContextKeyValues=${par#*=},ContextKeyType=string")
   done
-  aws iam create-policy-version --policy-arn "$boundary" \
-    --policy-document "$boundary_doc" --set-as-default >/dev/null
-  echo "lab-boundary atualizado"
-else
-  aws iam create-policy --path /lab/ --policy-name lab-boundary \
-    --policy-document "$boundary_doc" --tags Key=env,Value=lab >/dev/null
-  echo "lab-boundary criado"
-fi
+  decisao=$(aws iam simulate-principal-policy \
+    --policy-source-arn "arn:aws:iam::${conta}:user/lab-terraform" \
+    --action-names "$acao" --resource-arns "$recurso" \
+    ${contexto[@]:+--context-entries "${contexto[@]}"} \
+    --query 'EvaluationResults[0].EvalDecision' --output text)
+  # implicitDeny (ninguém liberou) e explicitDeny (um Deny barrou) dão no mesmo.
+  case $decisao in *Deny) decisao=negado ;; esac
+  if [ "$decisao" = "$espera" ]; then
+    echo "ok     $descricao: $decisao"
+  else
+    echo "FALHA  $descricao: esperado $espera, veio $decisao"
+    falhas=$((falhas + 1))
+  fi
+}
+
+conferir() {
+  falhas=0
+  local role="arn:aws:iam::${conta}:role/lab/teste"
+  local instancia="arn:aws:ec2:${regiao}:${conta}:instance/i-0123456789abcdef0"
+  simula allowed "criar role com o teto" iam:CreateRole "$role" "iam:PermissionsBoundary=${boundary}"
+  simula negado "criar role sem o teto" iam:CreateRole "$role"
+  simula negado "tirar o teto de uma role" iam:DeleteRolePermissionsBoundary "$role" "iam:PermissionsBoundary=${boundary}"
+  simula allowed "entregar role do lab ao EC2" iam:PassRole "$role" iam:PassedToService=ec2.amazonaws.com
+  simula negado "entregar role de fora do lab" iam:PassRole "arn:aws:iam::${conta}:role/admin" iam:PassedToService=ec2.amazonaws.com
+  simula allowed "ligar t3.micro" ec2:RunInstances "$instancia" "aws:RequestedRegion=${regiao}" ec2:InstanceType=t3.micro
+  simula negado "ligar m5.large" ec2:RunInstances "$instancia" "aws:RequestedRegion=${regiao}" ec2:InstanceType=m5.large
+  simula negado "criar VPC em outra região" ec2:CreateVpc "arn:aws:ec2:us-east-1:${conta}:vpc/vpc-0123456789abcdef0" aws:RequestedRegion=us-east-1
+  if [ "$falhas" != 0 ]; then
+    echo "$falhas conferência(s) falharam"
+    return 1
+  fi
+}
+
+case ${1:-} in
+  "") ;;
+  conferir) conferir; exit ;;
+  *) echo "uso: bash aws.sh [conferir]" >&2; exit 2 ;;
+esac
+
+# Cria a policy gerenciada em /lab/, ou põe uma versão nova como a que vale.
+grava_policy() {
+  local nome=$1 doc=$2 arn v
+  arn="arn:aws:iam::${conta}:policy/lab/${nome}"
+  if aws iam get-policy --policy-arn "$arn" >/dev/null 2>&1; then
+    # Uma policy gerenciada guarda até 5 versões: apaga as antigas antes.
+    for v in $(aws iam list-policy-versions --policy-arn "$arn" \
+        --query 'Versions[?!IsDefaultVersion].VersionId' --output text); do
+      aws iam delete-policy-version --policy-arn "$arn" --version-id "$v"
+    done
+    aws iam create-policy-version --policy-arn "$arn" \
+      --policy-document "$doc" --set-as-default >/dev/null
+    echo "policy $nome atualizada"
+  else
+    aws iam create-policy --path /lab/ --policy-name "$nome" \
+      --policy-document "$doc" --tags Key=env,Value=lab >/dev/null
+    echo "policy $nome criada"
+  fi
+}
+
+grava_policy lab-boundary "$boundary_doc"
+grava_policy lab-terraform "$terraform_doc"
 
 # Fora de /lab/ de propósito: as permissões dele valem para user/lab/*, e ele
 # não pode alcançar a si mesmo (criar chave nova, se apagar).
 if ! aws iam get-user --user-name lab-terraform >/dev/null 2>&1; then
   aws iam create-user --user-name lab-terraform --tags Key=env,Value=lab >/dev/null
-  echo "lab-terraform criado"
+  echo "usuário lab-terraform criado"
 fi
-aws iam put-user-policy --user-name lab-terraform --policy-name lab-terraform \
-  --policy-document "$terraform_doc"
-echo "policy do lab-terraform aplicada"
+# Gerenciada, e não inline: as inline de um usuário somam no máximo 2.048
+# caracteres, e uma gerenciada vai a 6.144. Anexar de novo não muda nada.
+aws iam attach-user-policy --user-name lab-terraform \
+  --policy-arn "arn:aws:iam::${conta}:policy/lab/lab-terraform"
+echo "policy do lab-terraform anexada"
+# A inline de antes sai só depois de a gerenciada estar anexada.
+if aws iam get-user-policy --user-name lab-terraform --policy-name lab-terraform >/dev/null 2>&1; then
+  aws iam delete-user-policy --user-name lab-terraform --policy-name lab-terraform
+  echo "policy inline antiga removida"
+fi
 
 if [ "$(aws iam list-access-keys --user-name lab-terraform --query 'length(AccessKeyMetadata)')" = 0 ]; then
   echo

@@ -37,12 +37,33 @@ Todo recurso leva `env=lab`, para achar o que sobrou de um experimento:
 
 ## AWS: usuário do lab (uma vez por conta)
 
-O Terraform do lab entra como `lab-terraform`, que só mexe em buckets
-`lab-*` e só cria usuários em `/lab/` com o teto `lab-boundary` anexado.
-Esse teto é o que impede a escalada: quem pode criar usuário e dar policy a
-ele pode criar um admin, a não ser que todo usuário criado nasça preso a um
-teto que ele não consegue tirar. Criar esse usuário exige IAM de admin, por
-isso é feito à mão, uma vez.
+O Terraform do lab entra como `lab-terraform`, que mexe em buckets `lab-*`,
+em rede, EC2, ALB e Auto Scaling só na `eu-central-1`, e cria usuários e
+roles em `/lab/` só com o teto `lab-boundary` anexado. Esse teto é o que
+impede a escalada: quem pode criar usuário ou role e dar policy a ele pode
+criar um admin, a não ser que tudo o que ele criar nasça preso a um teto que
+ele não consegue tirar. Criar esse usuário exige IAM de admin, por isso é
+feito à mão, uma vez.
+
+```
+policy da role  ∩  lab-boundary  =  o que a máquina pode
+ (o que pede)      (o máximo)
+```
+
+O teto não concede nada: uma role que precisa do Session Manager ainda tem
+de pedir as ações dele na própria policy.
+
+O teto só alcança o que o `lab-terraform` cria. Para uma role que já existe,
+quem segura é o `iam:PassRole`, a permissão de entregar uma role a um
+serviço. Ele vale só para as roles de `/lab/` e só para o EC2: sem esse
+limite, o `lab-terraform` ligaria uma role de admin a uma máquina, entraria
+nela e usaria a credencial.
+
+Contra a conta alta, a policy nega instância fora de `t3.micro`, `t3.small`,
+`t4g.micro` e `t4g.small`, e nega reserva de capacidade. Ela não limita a
+quantidade de máquinas, o disco nem o NAT gateway, e não impede mudar o tipo
+de uma instância que já existe: para isso ficam o alerta de custo e o
+`destroy`.
 
 1. Console da AWS logado como admin → ícone **CloudShell** (barra de cima).
    O CloudShell já vem autenticado, e assim nenhuma chave de admin vai para o
@@ -65,7 +86,19 @@ isso é feito à mão, uma vez.
 
    Confira: o `Arn` termina em `user/lab-terraform`.
 
-Rodar o script de novo atualiza as policies e não cria outra chave.
+Rodar o script de novo atualiza as policies e não cria outra chave. Quando
+o `bootstrap/aws.sh` mudar, apague a cópia antiga no CloudShell
+(`rm -f aws.sh`) e repita o passo 2.
+
+Depois de criar ou atualizar, confira as travas, ainda no CloudShell:
+
+```bash
+bash aws.sh conferir
+```
+
+Ele pergunta ao simulador do IAM, sem criar nada. Confira: oito linhas
+começando com `ok`. Uma `FALHA` logo depois de atualizar pode ser só a
+policy nova se espalhando: espere um minuto e rode de novo.
 
 ## Hetzner
 
