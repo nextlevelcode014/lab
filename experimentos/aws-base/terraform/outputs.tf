@@ -13,3 +13,7 @@ output "subnets_privadas" {
 output "security_group_maquina" {
   value = aws_security_group.maquina.id
 }
+
+output "maquina" {
+  value = aws_instance.maquina.id
+}

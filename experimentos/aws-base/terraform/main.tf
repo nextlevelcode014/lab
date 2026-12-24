@@ -3,7 +3,7 @@ module "rede" {
   nome   = "lab-aws-base"
 }
 
-# Para as máquinas das próximas etapas. Sem regra de entrada, nada de fora
+# Para as máquinas do experimento. Sem regra de entrada, nada de fora
 # abre conexão com elas, nem com IP público: o shell vem pelo Session Manager,
 # em que é o agente da máquina que liga para a AWS, na 443.
 resource "aws_security_group" "maquina" {
