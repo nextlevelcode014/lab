@@ -17,7 +17,8 @@ cada passo você instala uma peça e a testa antes de seguir.
 
 O porquê de cada peça está em [Como funciona](#como-funciona).
 
-**As máquinas são cobradas enquanto existirem.** Se parar no meio, vá ao passo 7.
+**As máquinas são cobradas enquanto existirem**, a uns US$ 0,08 por hora
+([O custo](#o-custo)). Se parar no meio, vá ao passo 7.
 
 ## 0. Preparar
 
@@ -594,3 +595,27 @@ O driver de EBS tem duas partes:
 - **O driver vem por Kustomize**, que parte dos manifestos do projeto e aplica
   ajustes por cima. O Helm só muda o que o chart prevê, e o do driver não prevê o
   `hostNetwork` no controller.
+
+### O custo
+
+Valores aproximados, para Frankfurt em dezembro de 2026, sem impostos:
+
+| O quê | Por hora | Por mês, sem desligar |
+|---|---|---|
+| 3 máquinas `t4g.small` | US$ 0,06 | US$ 42 |
+| 3 IPs públicos | US$ 0,015 | US$ 11 |
+| 3 discos de 20 GB e o do Forgejo, de 5 GB | US$ 0,01 | US$ 6 |
+| **Total** | **US$ 0,08** | **US$ 60** |
+
+- **O que se paga é o tempo ligado.** Uma tarde de quatro horas sai por uns
+  US$ 0,30. O mesmo cluster esquecido por um mês custa mais de cem vezes isso.
+- **Parar não é destruir.** A máquina parada não cobra processamento nem IP, mas o
+  disco continua cobrando até ser apagado.
+- **O que o desenho evita pagar:** um load balancer da AWS, porque o acesso vem pelo
+  túnel, e um NAT gateway, porque cada máquina sai pelo próprio IP. Os dois
+  cobram por hora mesmo sem uso.
+
+Os preços mudam. Confira em [EC2](https://aws.amazon.com/ec2/pricing/on-demand/),
+[EBS](https://aws.amazon.com/ebs/pricing/) e
+[VPC](https://aws.amazon.com/vpc/pricing/) (o IP público), com a região Europe
+(Frankfurt). O gasto real aparece no Cost Explorer, com até um dia de atraso.
