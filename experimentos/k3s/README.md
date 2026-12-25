@@ -78,6 +78,9 @@ commit em `ansible/collections/requirements.yml`.
   cópia do banco, e não a máquina tomada.
 - **O que vem junto no k3s:** Traefik (Ingress), ServiceLB, `local-path`
   (volumes no disco do nó), CoreDNS e metrics-server.
+- **Os nós se chamam `lab-k3s-server`, `lab-k3s-agent-1` e `lab-k3s-agent-2`**, os
+  nomes do inventário: é o que o `kubectl` aceita. As figuras e as chaves do
+  output do tofu (`."agent-1"`) usam a forma curta.
 - **O `kubectl` roda no server**, como `k3s kubectl`, ou na sua máquina, com a
   API trazida por um túnel (em [Subir](#subir)).
 
@@ -256,9 +259,9 @@ openssl rand -hex 16 | tr -d '\n' | kubectl -n forgejo create secret generic for
 Forgejo cair num agent, que você pode parar:
 
 ```bash
-kubectl cordon server
+kubectl cordon lab-k3s-server
 helm upgrade --install forgejo oci://code.forgejo.org/forgejo-helm/forgejo --version 17.3.5 -n forgejo -f helm/forgejo.yaml --set persistence.storageClass=local-path --wait --timeout 5m
-kubectl uncordon server
+kubectl uncordon lab-k3s-server
 ```
 
 Faça agora o teste "O Forgejo no disco do nó", em Conferir, e volte
@@ -278,9 +281,9 @@ uninstall` guarda o PVC de propósito, e é o `delete` que **apaga os dados**:
 ```bash
 helm -n forgejo uninstall forgejo --wait
 kubectl -n forgejo delete pvc gitea-shared-storage
-kubectl cordon server
+kubectl cordon lab-k3s-server
 helm upgrade --install forgejo oci://code.forgejo.org/forgejo-helm/forgejo --version 17.3.5 -n forgejo -f helm/forgejo.yaml --wait --timeout 5m
-kubectl uncordon server
+kubectl uncordon lab-k3s-server
 ```
 
 ## Conferir
@@ -467,7 +470,7 @@ Você sabe que ela está parada, e o cluster não. Dizer isso a ele poupa a espe
 
 ```bash
 aws ec2 wait instance-stopped --profile lab --instance-ids "$(tofu -chdir=terraform output -json nos | jq -r '."agent-1"')"
-kubectl taint nodes agent-1 node.kubernetes.io/out-of-service=nodeshutdown:NoExecute
+kubectl taint nodes lab-k3s-agent-1 node.kubernetes.io/out-of-service=nodeshutdown:NoExecute
 kubectl -n forgejo get pods -o wide -w
 ```
 
@@ -480,7 +483,7 @@ O pod sobe no outro nó, com o repositório lá dentro. Religue a máquina e, co
 ```bash
 aws ec2 start-instances --profile lab --instance-ids "$(tofu -chdir=terraform output -json nos | jq -r '."agent-1"')"
 kubectl get nodes -w
-kubectl taint nodes agent-1 node.kubernetes.io/out-of-service=nodeshutdown:NoExecute-
+kubectl taint nodes lab-k3s-agent-1 node.kubernetes.io/out-of-service=nodeshutdown:NoExecute-
 ```
 
 ## Destruir
