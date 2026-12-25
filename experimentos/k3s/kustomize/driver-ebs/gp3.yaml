@@ -1,0 +1,14 @@
+# O que o Forgejo pede pelo nome, em `storageClass`.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: ebs-gp3
+provisioner: ebs.csi.aws.com
+parameters:
+  type: gp3
+  encrypted: "true"
+# Só cria o disco depois de escolher o nó: assim ele nasce na zona certa.
+volumeBindingMode: WaitForFirstConsumer
+# Apagar o pedido de volume apaga o disco. Em produção, com dado de verdade,
+# seria Retain.
+reclaimPolicy: Delete

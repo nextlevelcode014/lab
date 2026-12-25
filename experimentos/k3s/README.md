@@ -1,14 +1,14 @@
 # k3s
 
-Um cluster k3s em três máquinas EC2: 1 server e 2 agents, com o SearXNG publicado
-por Helm. O Forgejo, que guarda dados, é o próximo passo.
+Um cluster k3s em três máquinas EC2: 1 server e 2 agents, com dois serviços
+publicados por Helm: o SearXNG, que não guarda nada, e o Forgejo, que guarda.
 
 | Etapa | O que sobe | Estado |
 |---|---|---|
 | 1. Nós | rede, três máquinas e o SSH por dentro do Session Manager | pronta |
 | 2. Cluster | k3s instalado pelo [k3s-ansible](https://github.com/k3s-io/k3s-ansible) | pronta |
 | 3. Serviço sem estado | SearXNG em três cópias, com Helm | pronta |
-| 4. Serviço com estado | Forgejo, com um disco que muda de nó | a fazer |
+| 4. Serviço com estado | Forgejo, primeiro no disco do nó, depois num EBS que muda de nó | pronta |
 
 ## Os nós
 
@@ -107,11 +107,49 @@ do cluster. Roda na sua máquina, e não instala nada no cluster.
 - **A chave não vai nos valores**, porque o arquivo está no git. As três cópias
   leem a mesma: o link de imagem que uma assina, outra confere.
 
+## O serviço com estado
+
+```
+ disco do nó    agent-1 ✗ [dados]     agent-2: pod Pending
+ (local-path)   os dados ficaram lá   (sem eles, não sobe)
+
+ EBS            agent-1 ✗ ──┐
+                         [dados] ──>  agent-2: pod sobe
+                o disco fica na rede e troca de máquina
+```
+
+- **Uma cópia só.** Um EBS se prende a uma máquina por vez, e o banco SQLite é um
+  arquivo, que não aceita dois donos. O SearXNG se protege com mais cópias; o
+  Forgejo, com um disco que sobrevive à máquina. Backup continua necessário: o
+  EBS não protege de um dado apagado por engano.
+- **O pedido e o disco são coisas separadas.** O `PersistentVolumeClaim` (PVC) pede
+  "5 GB da classe tal", e a `StorageClass` diz quem atende: o `local-path`, que já
+  vem no k3s, ou o driver de EBS.
+
+O driver de EBS tem duas partes:
+
+| Parte | Onde | O que faz |
+|---|---|---|
+| `ebs-csi-controller` | no server | pede à AWS para criar o disco e ligá-lo à máquina |
+| `ebs-csi-node` | em todos os nós | formata e monta o disco que chegou |
+
+- **Só o server mexe em discos.** A permissão está na role dele. A dos agents só
+  tem o Session Manager.
+- **Os outros pods não alcançam essa permissão.** A máquina entrega a credencial da
+  role a quem está a um salto dela, e um pod comum está a dois. O driver usa a
+  rede da própria máquina (`hostNetwork`). Subir o limite para dois saltos também
+  funcionaria, mas abriria a credencial a qualquer pod. Em produção, no EKS, cada
+  pod tem a sua role (Pod Identity).
+- **O driver vem por Kustomize**, que parte dos manifestos do projeto e aplica
+  ajustes por cima. O Helm só muda o que o chart prevê, e o do driver não prevê o
+  `hostNetwork` no controller.
+
 ## Antes de subir
 
 1. O `bootstrap/aws.sh` atualizado, no CloudShell, seguido de
    `bash aws.sh conferir` ([docs/nuvem.md](../../docs/nuvem.md)): é ele que
-   libera o túnel. Exige o admin, que o lab não tem.
+   libera o túnel e deixa a role do server mexer em discos. Exige o admin, que o
+   lab não tem.
 2. O `session-manager-plugin` na sua máquina, que o `aws ssm start-session`
    chama ([instalação](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)).
    Confira:
@@ -202,6 +240,47 @@ E o serviço. O mesmo comando instala e atualiza:
 
 ```bash
 helm upgrade --install searxng oci://ghcr.io/bjw-s-labs/helm/app-template --version 5.4.0 -n searxng -f helm/searxng.yaml --wait --timeout 5m
+```
+
+### O serviço com estado
+
+Com o túnel aberto e o `KUBECONFIG` do passo anterior, de dentro de
+`experimentos/k3s/`. A senha do usuário `lab` nasce aqui e não aparece na tela:
+
+```bash
+kubectl create namespace forgejo
+openssl rand -hex 16 | tr -d '\n' | kubectl -n forgejo create secret generic forgejo-admin --from-literal=username=lab --from-file=password=/dev/stdin
+```
+
+**Primeiro, no disco do nó.** O `cordon` impede pods novos no server, para o
+Forgejo cair num agent, que você pode parar:
+
+```bash
+kubectl cordon server
+helm upgrade --install forgejo oci://code.forgejo.org/forgejo-helm/forgejo --version 17.3.5 -n forgejo -f helm/forgejo.yaml --set persistence.storageClass=local-path --wait --timeout 5m
+kubectl uncordon server
+```
+
+Faça agora o teste "O Forgejo no disco do nó", em Conferir, e volte
+para cá.
+
+**Depois, no EBS.** O driver, e a classe `ebs-gp3`:
+
+```bash
+kubectl apply -k kustomize/driver-ebs
+kubectl -n kube-system rollout status deployment/ebs-csi-controller
+kubectl -n kube-system rollout status daemonset/ebs-csi-node
+```
+
+Um volume não muda de classe, então o Forgejo nasce de novo, vazio. O `helm
+uninstall` guarda o PVC de propósito, e é o `delete` que **apaga os dados**:
+
+```bash
+helm -n forgejo uninstall forgejo --wait
+kubectl -n forgejo delete pvc gitea-shared-storage
+kubectl cordon server
+helm upgrade --install forgejo oci://code.forgejo.org/forgejo-helm/forgejo --version 17.3.5 -n forgejo -f helm/forgejo.yaml --wait --timeout 5m
+kubectl uncordon server
 ```
 
 ## Conferir
@@ -333,7 +412,89 @@ bastam: o site some por uns 6 min, até o Traefik renascer noutro nó (refaça o
 `port-forward`). **Sobreviver depende de tudo que está no caminho**, e o Traefik
 do k3s é uma cópia só. Em produção seriam pelo menos duas, e três servers.
 
+### O Forgejo no disco do nó
+
+Abra o site pelo mesmo `port-forward` do SearXNG, em
+<http://forgejo.localhost:8080>. Entre como `lab`, com a senha que este comando
+mostra, e crie um repositório com um README:
+
+```bash
+kubectl -n forgejo get secret forgejo-admin -o jsonpath='{.data.password}' | base64 -d; echo
+```
+
+Veja o nó do Forgejo na coluna `NODE` e pare essa máquina (aqui, o `agent-1`):
+
+```bash
+kubectl -n forgejo get pods -o wide
+aws ec2 stop-instances --profile lab --instance-ids "$(tofu -chdir=terraform output -json nos | jq -r '."agent-1"')"
+kubectl -n forgejo get pods -o wide -w
+```
+
+| Depois da queda | O que acontece |
+|---|---|
+| até uns 50 s | o cluster ainda não notou: a visita dá timeout |
+| nó em `NotReady` | o Service fica sem cópia nenhuma: o Traefik responde 503 |
+| uns 6 min | nasce um pod novo, que fica em `Pending`: o disco está no nó parado |
+
+O motivo aparece no fim da saída, em `Events` (`didn't match PersistentVolume's
+node affinity`):
+
+```bash
+kubectl -n forgejo describe pod
+```
+
+Ligue a máquina de novo. O site volta, com o repositório:
+
+```bash
+aws ec2 start-instances --profile lab --instance-ids "$(tofu -chdir=terraform output -json nos | jq -r '."agent-1"')"
+```
+
+### O Forgejo no EBS
+
+O disco existe na AWS, ligado à máquina do pod:
+
+```bash
+kubectl -n forgejo get pvc      # Bound, na classe ebs-gp3
+aws ec2 describe-volumes --profile lab --filters Name=tag:ebs.csi.aws.com/cluster,Values=true --query 'Volumes[].{disco:VolumeId,estado:State,maquina:Attachments[0].InstanceId}' --output table
+```
+
+Crie outro repositório e pare a máquina do Forgejo, como antes. Desta vez o pod
+novo é aceito noutro nó, mas espera o disco. O cluster só o solta à força uns 6 min
+depois de desistir do pod, porque a máquina calada pode ainda estar gravando nele.
+São uns 12 min ao todo.
+
+Você sabe que ela está parada, e o cluster não. Dizer isso a ele poupa a espera:
+
+```bash
+aws ec2 wait instance-stopped --profile lab --instance-ids "$(tofu -chdir=terraform output -json nos | jq -r '."agent-1"')"
+kubectl taint nodes agent-1 node.kubernetes.io/out-of-service=nodeshutdown:NoExecute
+kubectl -n forgejo get pods -o wide -w
+```
+
+**Só marque uma máquina que está mesmo parada.** Com ela viva, dois nós gravariam
+no mesmo disco.
+
+O pod sobe no outro nó, com o repositório lá dentro. Religue a máquina e, com ela
+`Ready`, tire a marca:
+
+```bash
+aws ec2 start-instances --profile lab --instance-ids "$(tofu -chdir=terraform output -json nos | jq -r '."agent-1"')"
+kubectl get nodes -w
+kubectl taint nodes agent-1 node.kubernetes.io/out-of-service=nodeshutdown:NoExecute-
+```
+
 ## Destruir
+
+**O disco do Forgejo primeiro.** Quem o criou foi o cluster, e o tofu não o conhece:
+sem este passo, ele sobrevive ao `destroy` e continua cobrando. Com o túnel aberto:
+
+```bash
+helm -n forgejo uninstall forgejo --wait
+kubectl -n forgejo delete pvc gitea-shared-storage
+kubectl get pv    # nenhum ebs-gp3: o disco já foi apagado
+```
+
+Depois, o resto:
 
 ```bash
 cd experimentos/k3s/terraform

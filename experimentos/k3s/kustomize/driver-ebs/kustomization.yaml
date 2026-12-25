@@ -1,0 +1,55 @@
+# O driver que cria discos EBS e os liga ao nó certo: os manifestos do próprio
+# projeto, com ajustes por cima. O chart Helm dele não aceita o hostNetwork no
+# controller.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  # O commit da v1.70.0: uma tag pode ser movida, um commit não.
+  - https://github.com/kubernetes-sigs/aws-ebs-csi-driver//deploy/kubernetes/overlays/stable?ref=b01623329af023dd85d78f61951a5969eeb96e10
+  - gp3.yaml
+
+patches:
+  # Quem fala com a AWS. Usa a rede da máquina porque a credencial só responde a
+  # quem está a um salto (nos.tf): os outros pods seguem sem alcançá-la. Fica no
+  # server, o único nó com permissão de mexer em discos.
+  - target:
+      kind: Deployment
+      name: ebs-csi-controller
+    patch: |
+      - op: add
+        path: /spec/template/spec/hostNetwork
+        value: true
+      - op: add
+        path: /spec/template/spec/nodeSelector/node-role.kubernetes.io~1control-plane
+        value: "true"
+      - op: replace
+        path: /spec/replicas
+        value: 1
+      # As tags do lab: o disco nasce fora do tofu, sem as default_tags.
+      - op: test
+        path: /spec/template/spec/containers/0/name
+        value: ebs-plugin
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --extra-tags=env=lab,experimento=k3s
+      # Na rede da máquina, a 9808 já é do pod do DaemonSet abaixo.
+      - op: replace
+        path: /spec/template/spec/containers/0/ports/0/containerPort
+        value: 9810
+      - op: test
+        path: /spec/template/spec/containers/5/name
+        value: liveness-probe
+      - op: add
+        path: /spec/template/spec/containers/5/args/-
+        value: --http-endpoint=:9810
+
+  # Quem monta o disco, um em cada nó. Pergunta à máquina quem ela é, e a
+  # resposta também só chega a um salto.
+  - target:
+      kind: DaemonSet
+      name: ebs-csi-node
+    patch: |
+      - op: replace
+        path: /spec/template/spec/hostNetwork
+        value: true

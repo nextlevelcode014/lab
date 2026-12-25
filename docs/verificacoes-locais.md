@@ -21,7 +21,7 @@ exige classificação, e qualquer falha de ferramenta interrompe o comando.
 | Código em `modules/aws-rede` | Formatação do módulo e checks de `aws-base` e `k3s` | Acrescente novos consumidores em `verificar.py` |
 | Experimento com Ansible | Sintaxe dos playbooks com `ansible-playbook -i localhost, --syntax-check`; sintaxe dos `.py` e `.json` em `ansible/files/` | Inventário fictício e configuração isolada; os arquivos só são lidos, não executados |
 | `investigacao/` de um experimento | `bash -n` dos `.sh` e sintaxe dos `.py` e `.json` | Os arquivos só são lidos, não executados |
-| `helm/` de um experimento | Sintaxe YAML dos valores, lida pelo Ansible | Não baixa nem monta o chart: chave errada só aparece no `helm upgrade` |
+| `helm/` e `kustomize/` de um experimento | Sintaxe YAML dos arquivos, lida pelo Ansible | Não baixa nem monta os manifestos: chave errada só aparece no `helm upgrade` ou no `kubectl apply` |
 | Código no `lxc-dns` | Também roda `test_estado.py` e verifica a sintaxe Python dos scripts do experimento | O teste usa `systemctl --root` numa árvore temporária |
 | `bootstrap/aws.sh` | `bash -n` | Checa a sintaxe sem executar o script |
 | `verificar.py` ou `.forgejo/workflows/` | Todos os checks locais | Mesmo efeito dos checks individuais |

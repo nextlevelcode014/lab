@@ -1,0 +1,40 @@
+# Valores do chart oficial do Forgejo.
+# A lista completa: https://code.forgejo.org/forgejo-helm/forgejo-helm
+
+# Uma cópia só: um EBS se prende a uma máquina por vez, e o banco é um arquivo
+# (SQLite), que não aceita dois donos. O chart já vem com `Recreate`, que tira a
+# cópia antiga antes de subir a nova.
+replicaCount: 1
+
+persistence:
+  storageClass: ebs-gp3 # um volume não muda de classe: trocar pede outro volume
+  size: 5Gi
+
+ingress:
+  enabled: true
+  className: traefik
+  hosts:
+    - host: forgejo.localhost
+      paths:
+        - path: /
+          pathType: Prefix
+          port: http
+
+gitea: # o chart nasceu do Gitea, e o nome ficou
+  admin:
+    existingSecret: forgejo-admin # criado à mão, fora do chart (README)
+    email: admin@forgejo.localhost
+    passwordMode: initialOnlyNoReset # a senha trocada no site não volta atrás
+  config:
+    server:
+      ROOT_URL: http://forgejo.localhost:8080/ # a porta do port-forward
+      DISABLE_SSH: true # o git vai por HTTP
+    service:
+      DISABLE_REGISTRATION: true
+
+resources:
+  requests: # o que o scheduler reserva ao escolher o nó
+    cpu: 50m
+    memory: 256Mi
+  limits: # passando daqui, o contêiner é morto
+    memory: 512Mi

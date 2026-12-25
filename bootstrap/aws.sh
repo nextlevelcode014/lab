@@ -8,7 +8,8 @@
 #
 # O que sai daqui:
 #   - lab-boundary: teto de todo usuário e de toda role que o Terraform do lab
-#     criar. Só buckets lab-* e o canal do Session Manager. Mesmo que o
+#     criar. Só buckets lab-*, o canal do Session Manager e discos EBS, para o
+#     driver do Kubernetes. Mesmo que o
 #     Terraform escreva "Action": "*", o que vale é a interseção com este teto.
 #     O teto não concede nada: a policy da role ainda precisa pedir.
 #   - lab-terraform: o usuário do Terraform do lab. Mexe em buckets lab-*, em
@@ -47,6 +48,37 @@ boundary_doc=$(cat <<'EOF'
         "ssmmessages:OpenControlChannel", "ssmmessages:OpenDataChannel"
       ],
       "Resource": "*"
+    },
+    {
+      "Sid": "VerDiscosEMaquinas",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:DescribeAvailabilityZones", "ec2:DescribeInstances", "ec2:DescribeInstanceTypes",
+        "ec2:DescribeVolumes", "ec2:DescribeVolumesModifications", "ec2:DescribeVolumeStatus"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "DiscosEBS",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:CreateVolume", "ec2:DeleteVolume",
+        "ec2:AttachVolume", "ec2:DetachVolume", "ec2:CreateTags"
+      ],
+      "Resource": "arn:aws:ec2:eu-central-1:*:volume/*"
+    },
+    {
+      "Sid": "LigarDiscoNaMaquina",
+      "Effect": "Allow",
+      "Action": ["ec2:AttachVolume", "ec2:DetachVolume"],
+      "Resource": "arn:aws:ec2:eu-central-1:*:instance/*"
+    },
+    {
+      "Sid": "CifrarDiscosPeloEC2",
+      "Effect": "Allow",
+      "Action": ["kms:CreateGrant", "kms:Decrypt", "kms:DescribeKey", "kms:GenerateDataKeyWithoutPlaintext"],
+      "Resource": "*",
+      "Condition": {"StringEquals": {"kms:ViaService": "ec2.eu-central-1.amazonaws.com"}}
     }
   ]
 }

@@ -31,8 +31,11 @@ resource "aws_key_pair" "lab" {
   public_key = var.ssh_public_key
 }
 
+# Uma role por papel: só o server mexe em discos. Um agent tomado não os alcança.
 resource "aws_iam_role" "no" {
-  name                 = "lab-k3s-no"
+  for_each = toset(values(local.nos))
+
+  name                 = "lab-k3s-${each.key}"
   path                 = "/lab/"
   permissions_boundary = "arn:aws:iam::${data.aws_caller_identity.atual.account_id}:policy/lab/lab-boundary"
 
@@ -46,10 +49,12 @@ resource "aws_iam_role" "no" {
   })
 }
 
-# Só o canal do Session Manager, por onde o SSH passa.
+# O canal do Session Manager, por onde o SSH passa. Os agents só têm isto.
 resource "aws_iam_role_policy" "session_manager" {
+  for_each = aws_iam_role.no
+
   name = "session-manager"
-  role = aws_iam_role.no.name
+  role = each.value.name
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -65,10 +70,39 @@ resource "aws_iam_role_policy" "session_manager" {
   })
 }
 
+# A policy que a AWS mantém para o driver de EBS: ele só muda e apaga os discos
+# com a tag que ele mesmo põe. O teto do lab ainda corta o que sobra nela.
+resource "aws_iam_role_policy_attachment" "discos" {
+  role       = aws_iam_role.no["server"].name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonEBSCSIDriverPolicyV2"
+}
+
+# Os discos são cifrados, com a chave padrão da conta para EBS. O ViaService só
+# aceita o uso que passa pelo EC2.
+resource "aws_iam_role_policy" "discos_cifrados" {
+  name = "discos-cifrados"
+  role = aws_iam_role.no["server"].name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["kms:CreateGrant", "kms:Decrypt", "kms:DescribeKey", "kms:GenerateDataKeyWithoutPlaintext"]
+      Resource = "*"
+      Condition = {
+        StringEquals               = { "kms:ViaService" = "ec2.eu-central-1.amazonaws.com" }
+        "ForAnyValue:StringEquals" = { "kms:ResourceAliases" = "alias/aws/ebs" }
+      }
+    }]
+  })
+}
+
 resource "aws_iam_instance_profile" "no" {
-  name = "lab-k3s-no"
+  for_each = aws_iam_role.no
+
+  name = each.value.name
   path = "/lab/"
-  role = aws_iam_role.no.name
+  role = each.value.name
 }
 
 resource "aws_instance" "no" {
@@ -78,13 +112,14 @@ resource "aws_instance" "no" {
   instance_type          = "t4g.small" # 2 vCPUs e 2 GB, o mínimo do server
   subnet_id              = one(values(module.rede.subnets_publicas))
   vpc_security_group_ids = [aws_security_group.no.id]
-  iam_instance_profile   = aws_iam_instance_profile.no.name
+  iam_instance_profile   = aws_iam_instance_profile.no[each.value].name
   key_name               = aws_key_pair.lab.key_name
 
   # Sem user_data: ele fica legível no metadata service, e o token que junta
   # os agents ao cluster não pode passar por ali. Quem instala é o Ansible.
 
-  # Com 1 salto, o pod não alcança a credencial da máquina.
+  # Com 1 salto, o pod não alcança a credencial da máquina. A exceção é o pod
+  # que usa a rede dela, como o driver de EBS.
   metadata_options {
     http_tokens                 = "required"
     http_put_response_hop_limit = 1
