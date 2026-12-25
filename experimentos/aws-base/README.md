@@ -131,6 +131,12 @@ tofu plan     # do zero: 38 to add; com as etapas 1 a 3 no ar: 11 to add
 tofu apply
 ```
 
+**No primeiro Auto Scaling da conta**, o `apply` pode falhar com `Access denied
+when attempting to assume role ... AWSServiceRoleForAutoScaling`. A AWS cria essa
+role junto com o grupo, e o IAM leva um tempo para propagá-la. Rode `tofu apply`
+de novo: ele recria só o grupo. O `destroy` não apaga a role, então o erro não
+se repete.
+
 ## Conferir
 
 ### Rede
@@ -220,14 +226,23 @@ aws autoscaling describe-scaling-activities --profile lab \
   --query 'Activities[].[StartTime,Description,Cause]' --output json
 ```
 
-E a máquina não atende direto. Com o IP público de uma delas, o `curl` termina
-em timeout:
+Encerrada na mão, a troca aparece como `EC2 health check`: a máquina sumiu, e
+isso o Auto Scaling vê sozinho. O health check do ALB é para a máquina que
+continua ligada com o serviço parado.
+
+E a máquina não atende direto. Liste os IPs públicos das duas:
 
 ```bash
 aws ec2 describe-instances --profile lab \
   --filters Name=tag:Name,Values=lab-aws-base-servico Name=instance-state-name,Values=running \
   --query 'Reservations[].Instances[].[InstanceId,PublicIpAddress]' --output json
-curl -m 5 http://<ip>:8080
+```
+
+Com um IP dessa lista no lugar de `IP`, o `curl` termina em timeout. Um IP que
+não é de nenhuma máquina também daria timeout, e não provaria nada:
+
+```bash
+curl -m 5 http://IP:8080
 ```
 
 ### No fim de tudo
