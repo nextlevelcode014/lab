@@ -42,6 +42,8 @@ DIRETORIOS_TERRAFORM = {"terraform", "terraform-backup", "bootstrap", "consumido
 # Arquivos que rodam na estação, fora do Terraform e do Ansible (o
 # investigador da observabilidade).
 CLIENTE = "investigacao"
+# Valores de charts do Helm.
+HELM = "helm"
 # Material de estudo feito à mão (roteiro, achados, regras de um teste):
 # nada do lab o executa, então não há o que verificar.
 ESTUDO = "estudo"
@@ -174,7 +176,7 @@ def selecionar(copia, caminhos, perfil):
         elif caminho.is_relative_to(DNS / "scripts") or caminho.is_relative_to(DNS / "legado"):
             experimentos.add(DNS)
         elif caminho.is_relative_to(EXPERIMENTOS) and len(caminho.parts) > 3:
-            if caminho.is_relative_to(ROADMAP) or caminho.parts[2] not in DIRETORIOS_TERRAFORM | {"ansible", CLIENTE}:
+            if caminho.is_relative_to(ROADMAP) or caminho.parts[2] not in DIRETORIOS_TERRAFORM | {"ansible", CLIENTE, HELM}:
                 raise ValueError(f"Caminho sem regra de seleção: {caminho}")
             experimentos.add(Path(*caminho.parts[:2]))
         else:
@@ -258,6 +260,15 @@ def verificar(copia, caminhos, args, temporario, ambiente):
                 [sys.executable, "-c", "import json,sys; json.load(open(sys.argv[1], 'rb'))",
                  str(dado.relative_to(pasta))],
                 pasta, ambiente,
+            )
+
+        # Só a sintaxe YAML: montar o chart pediria o Helm e baixá-lo. Quem lê é
+        # o Ansible, porque o Python puro não traz um leitor de YAML.
+        for valores in sorted((pasta / HELM).glob("*.yaml")):
+            executar(
+                ["ansible", "localhost", "-i", "localhost,", "-c", "local", "-m", "ansible.builtin.debug", "-a",
+                 f"msg={{{{ lookup('ansible.builtin.file', '{valores}') | from_yaml | list }}}}"],
+                pasta, ambiente_ansible(ambiente, temporario, pasta / "ansible", args.colecoes.resolve()),
             )
 
         cliente = pasta / CLIENTE

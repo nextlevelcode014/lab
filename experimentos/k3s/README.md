@@ -1,13 +1,14 @@
 # k3s
 
-Um cluster k3s em três máquinas EC2: 1 server e 2 agents. Publicar um serviço
-com Helm é o próximo passo.
+Um cluster k3s em três máquinas EC2: 1 server e 2 agents, com o SearXNG publicado
+por Helm. O Forgejo, que guarda dados, é o próximo passo.
 
 | Etapa | O que sobe | Estado |
 |---|---|---|
 | 1. Nós | rede, três máquinas e o SSH por dentro do Session Manager | pronta |
 | 2. Cluster | k3s instalado pelo [k3s-ansible](https://github.com/k3s-io/k3s-ansible) | pronta |
-| 3. Serviço | uma aplicação publicada com Helm | a fazer |
+| 3. Serviço sem estado | SearXNG em três cópias, com Helm | pronta |
+| 4. Serviço com estado | Forgejo, com um disco que muda de nó | a fazer |
 
 ## Os nós
 
@@ -77,7 +78,34 @@ commit em `ansible/collections/requirements.yml`.
   cópia do banco, e não a máquina tomada.
 - **O que vem junto no k3s:** Traefik (Ingress), ServiceLB, `local-path`
   (volumes no disco do nó), CoreDNS e metrics-server.
-- **O `kubectl` roda no server**, como `k3s kubectl`.
+- **O `kubectl` roda no server**, como `k3s kubectl`, ou na sua máquina, com a
+  API trazida por um túnel (em [Subir](#subir)).
+
+## O serviço
+
+```
+ navegador ──> túnel ──> Traefik ──> Service ──┬─> cópia no server
+  searxng.localhost      (Ingress:   (endereço ├─> cópia no agent-1
+                          qual site)  fixo)    └─> cópia no agent-2
+```
+
+O Helm monta os manifestos com um chart e os seus valores, e os envia para a API
+do cluster. Roda na sua máquina, e não instala nada no cluster.
+
+| No Compose | No Kubernetes, em `helm/searxng.yaml` |
+|---|---|
+| `image`, `restart` | `controllers`: um Deployment, que mantém o número de cópias |
+| `volumes` com o `settings.yml` | `configMaps` e `persistence` |
+| `.env` | um Secret |
+| `ports` e o Caddy | `service` e `ingress` (o Traefik) |
+| `docker compose pull && up` | `helm upgrade`, que troca uma cópia por vez |
+
+- **O chart é o [`app-template`](https://github.com/bjw-s-labs/helm-charts)**, um
+  genérico para serviços sem chart próprio. O que o SearXNG tinha saiu do ar.
+- **Sem Valkey:** o SearXNG só precisa dele para limitar robôs, e aqui ninguém de
+  fora entra.
+- **A chave não vai nos valores**, porque o arquivo está no git. As três cópias
+  leem a mesma: o link de imagem que uma assina, outra confere.
 
 ## Antes de subir
 
@@ -138,6 +166,43 @@ ansible-playbook k3s.orchestration.site
 
 Para atualizar o k3s, troque o `k3s_version` e rode o mesmo comando. Com mais de
 um server, some `-e k3s_server_serial=1`, para trocarem um por vez.
+
+### O serviço
+
+Precisa do `helm` e do `kubectl` na sua máquina (no Arch,
+`sudo pacman -S helm kubectl`). Instale o `kubectl` antes do playbook acima: é
+quando ele existe que a coleção busca a credencial.
+
+A API só existe dentro da VPC, então ela vem pelo mesmo túnel do SSH. Num
+terminal só para isto, de dentro de `ansible/` (ele fica parado; feche com
+Ctrl+C):
+
+```bash
+ssh -N -L 6443:127.0.0.1:6443 -o ProxyCommand="aws ssm start-session --profile lab --target %h --document-name AWS-StartSSHSession --parameters portNumber=%p" "ec2-user@$(tofu -chdir=../terraform output -json nos | jq -r .server)"
+```
+
+Noutro terminal, de dentro de `experimentos/k3s/`. O `export` vale só para ele; o
+`set-cluster` se repete a cada rodada do playbook, que regrava o arquivo:
+
+```bash
+export KUBECONFIG=~/.kube/lab-k3s.yaml
+chmod 600 "$KUBECONFIG"
+kubectl config set-cluster default --server=https://127.0.0.1:6443
+kubectl get nodes    # três Ready
+```
+
+A chave do SearXNG, que nasce aqui e não aparece na tela:
+
+```bash
+kubectl create namespace searxng
+openssl rand -hex 32 | tr -d '\n' | kubectl -n searxng create secret generic searxng-chave --from-file=chave=/dev/stdin
+```
+
+E o serviço. O mesmo comando instala e atualiza:
+
+```bash
+helm upgrade --install searxng oci://ghcr.io/bjw-s-labs/helm/app-template --version 5.4.0 -n searxng -f helm/searxng.yaml --wait --timeout 5m
+```
 
 ## Conferir
 
@@ -214,6 +279,59 @@ No fim, apague o site:
 ```bash
 ansible server -b -a 'k3s kubectl delete deployment,service site'
 ```
+
+### O serviço
+
+Com o túnel aberto e o `KUBECONFIG` do passo de subir:
+
+```bash
+kubectl -n searxng get pods -o wide    # três Running, um em cada nó
+kubectl -n kube-system port-forward svc/traefik 8080:80
+```
+
+Abra <http://searxng.localhost:8080> e faça uma busca. O Traefik escolhe o site
+pelo nome: por <http://127.0.0.1:8080>, ele responde 404.
+
+**Uma versão que não existe** não derruba o site. A cópia nova nunca fica pronta,
+e as antigas continuam:
+
+```bash
+helm upgrade searxng oci://ghcr.io/bjw-s-labs/helm/app-template --version 5.4.0 -n searxng -f helm/searxng.yaml --set controllers.searxng.containers.app.image.tag=nao-existe --wait --timeout 1m
+kubectl -n searxng get pods       # três Running e uma ImagePullBackOff
+helm -n searxng history searxng   # a última, failed
+helm -n searxng rollback searxng --wait
+```
+
+**Um nó a menos.** Veja onde está o Traefik:
+
+```bash
+kubectl -n kube-system get pods -l app.kubernetes.io/name=traefik -o wide
+```
+
+Pare **o outro** agent (aqui, o `agent-2`) e recarregue a página várias vezes:
+
+```bash
+aws ec2 stop-instances --profile lab --instance-ids "$(tofu -chdir=terraform output -json nos | jq -r '."agent-2"')"
+kubectl get nodes -w
+```
+
+| Depois da queda | O que acontece |
+|---|---|
+| até uns 50 s | o cluster ainda não notou: uma visita em cada três dá timeout |
+| nó em `NotReady` | o Service tira a cópia da lista, e tudo volta a responder |
+| uns 6 min | a cópia perdida renasce noutro nó |
+
+Religue a máquina e espere os três `Ready`. As cópias não se redistribuem: o
+scheduler só escolhe o nó de um pod novo.
+
+```bash
+aws ec2 start-instances --profile lab --instance-ids "$(tofu -chdir=terraform output -json nos | jq -r '."agent-2"')"
+```
+
+Agora repita com o agent do Traefik, se ele estiver num. As três cópias não
+bastam: o site some por uns 6 min, até o Traefik renascer noutro nó (refaça o
+`port-forward`). **Sobreviver depende de tudo que está no caminho**, e o Traefik
+do k3s é uma cópia só. Em produção seriam pelo menos duas, e três servers.
 
 ## Destruir
 

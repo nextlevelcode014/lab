@@ -1,0 +1,107 @@
+# Valores do app-template, um chart genérico: o SearXNG não tem mais o seu.
+# A lista completa: https://bjw-s-labs.github.io/helm-charts/docs/app-template/
+
+controllers:
+  searxng:
+    replicas: 3
+    strategy: RollingUpdate # o padrão do chart, Recreate, tira o site do ar
+    pod:
+      # Espalha as cópias pelos nós. É preferência, e não obrigação: com um nó a
+      # menos, a terceira cópia vai para um dos que sobraram.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/controller: searxng
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 977 # o usuário da imagem
+        runAsGroup: 977
+        fsGroup: 977
+    containers:
+      app:
+        image:
+          repository: docker.io/searxng/searxng
+          tag: 2026.12.25-06c57d66c
+        env:
+          # Criado à mão, fora do chart (README). As três cópias precisam da mesma
+          # chave: o link que uma assina, outra confere.
+          SEARXNG_SECRET:
+            valueFrom:
+              secretKeyRef:
+                name: searxng-chave
+                key: chave
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+        probes:
+          # Até 2 min para abrir. As outras duas só começam depois desta.
+          startup:
+            enabled: true
+            type: HTTP
+            path: /healthz
+            spec:
+              periodSeconds: 5
+              failureThreshold: 24
+          # Sem passar nesta, o pod não recebe visita.
+          readiness:
+            enabled: true
+            type: HTTP
+            path: /healthz
+          # Falhando nesta, o contêiner é reiniciado.
+          liveness:
+            enabled: true
+            type: HTTP
+            path: /healthz
+            spec:
+              timeoutSeconds: 5
+        resources:
+          requests: # o que o scheduler reserva ao escolher o nó
+            cpu: 50m
+            memory: 256Mi
+          limits: # passando daqui, o contêiner é morto
+            memory: 512Mi
+
+service:
+  searxng:
+    controller: searxng
+    ports:
+      http:
+        port: 8080
+
+ingress:
+  searxng:
+    className: traefik
+    hosts:
+      # Todo *.localhost aponta para a própria máquina: dispensa DNS.
+      - host: searxng.localhost
+        paths:
+          - path: /
+            pathType: Prefix
+            service:
+              identifier: searxng
+              port: http
+
+configMaps:
+  config:
+    data:
+      settings.yml: |
+        use_default_settings: true
+        server:
+          image_proxy: true
+
+persistence:
+  config:
+    type: configMap
+    identifier: config
+    globalMounts:
+      - path: /etc/searxng/settings.yml
+        subPath: settings.yml
+        readOnly: true
+  cache: # descartável: nasce e morre com o pod
+    type: emptyDir
+    globalMounts:
+      - path: /var/cache/searxng
