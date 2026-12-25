@@ -18,7 +18,7 @@ exige classificação, e qualquer falha de ferramenta interrompe o comando.
 |---|---|---|
 | Código de experimento | Formatação com `tofu fmt` no root e nos módulos internos, `tofu init -backend=false -input=false -lockfile=readonly` e `tofu validate` em cada root do experimento | Providers fixados pelo lock. Inicialização pode baixar providers para a cópia temporária |
 | Código em `modules/proxmox-vm` | Formatação do módulo e checks de `audiobookshelf`, `coolify`, `docker-mailserver`, `nostr-vpn` e `observabilidade` | Acrescente novos consumidores em `verificar.py` |
-| Código em `modules/aws-rede` | Formatação do módulo e checks de `aws-base` | Acrescente novos consumidores em `verificar.py` |
+| Código em `modules/aws-rede` | Formatação do módulo e checks de `aws-base` e `k3s` | Acrescente novos consumidores em `verificar.py` |
 | Experimento com Ansible | Sintaxe dos playbooks com `ansible-playbook -i localhost, --syntax-check`; sintaxe dos `.py` e `.json` em `ansible/files/` | Inventário fictício e configuração isolada; os arquivos só são lidos, não executados |
 | `investigacao/` de um experimento | `bash -n` dos `.sh` e sintaxe dos `.py` e `.json` | Os arquivos só são lidos, não executados |
 | Código no `lxc-dns` | Também roda `test_estado.py` e verifica a sintaxe Python dos scripts do experimento | O teste usa `systemctl --root` numa árvore temporária |

@@ -12,7 +12,8 @@
 #     Terraform escreva "Action": "*", o que vale é a interseção com este teto.
 #     O teto não concede nada: a policy da role ainda precisa pedir.
 #   - lab-terraform: o usuário do Terraform do lab. Mexe em buckets lab-*, em
-#     rede, EC2, ALB e Auto Scaling de uma região só, e cria usuários e roles
+#     rede, EC2, ALB e Auto Scaling de uma região só, abre o túnel SSH até as
+#     máquinas com env=lab, e cria usuários e roles
 #     em /lab/, mas só se anexar o lab-boundary; sem isso ele poderia criar um
 #     admin e usar a chave dele, ou entregar a role de admin a uma máquina sua.
 set -euo pipefail
@@ -58,6 +59,10 @@ EOF
 #
 # EntregarRoleSoDoLabAoEC2 é a outra metade do teto. Sem o limite no Resource,
 # o lab-terraform ligaria a uma máquina uma role que já existe e é mais forte.
+#
+# TunelSSHSoNasMaquinasDoLab abre só o documento do túnel SSH, que ainda pede a
+# chave. O SessionDocumentAccessCheck é o que torna isso verdade: sem ele, um
+# start-session sem documento cai no shell padrão, que não pede chave nenhuma.
 terraform_doc=$(cat <<EOF
 {
   "Version": "2012-10-17",
@@ -143,6 +148,29 @@ terraform_doc=$(cat <<EOF
       "Condition": {"StringEquals": {"aws:RequestedRegion": "${regiao}"}}
     },
     {
+      "Sid": "TunelSSHSoNasMaquinasDoLab",
+      "Effect": "Allow",
+      "Action": "ssm:StartSession",
+      "Resource": "arn:aws:ec2:${regiao}:${conta}:instance/*",
+      "Condition": {
+        "StringEquals": {"ssm:resourceTag/env": "lab"},
+        "BoolIfExists": {"ssm:SessionDocumentAccessCheck": "true"}
+      }
+    },
+    {
+      "Sid": "DocumentoDoTunelSSH",
+      "Effect": "Allow",
+      "Action": "ssm:StartSession",
+      "Resource": "arn:aws:ssm:*:*:document/AWS-StartSSHSession"
+    },
+    {
+      "Sid": "SoAsPropriasSessoes",
+      "Effect": "Allow",
+      "Action": ["ssmmessages:OpenDataChannel", "ssm:ResumeSession", "ssm:TerminateSession"],
+      "Resource": "arn:aws:ssm:*:*:session/*",
+      "Condition": {"StringEquals": {"ssm:resourceTag/aws:ssmmessages:session-id": "\${aws:userid}"}}
+    },
+    {
       "Sid": "SoInstanciaPequena",
       "Effect": "Deny",
       "Action": "ec2:RunInstances",
@@ -204,6 +232,9 @@ conferir() {
   simula allowed "ligar t3.micro" ec2:RunInstances "$instancia" "aws:RequestedRegion=${regiao}" ec2:InstanceType=t3.micro
   simula negado "ligar m5.large" ec2:RunInstances "$instancia" "aws:RequestedRegion=${regiao}" ec2:InstanceType=m5.large
   simula negado "criar VPC em outra região" ec2:CreateVpc "arn:aws:ec2:us-east-1:${conta}:vpc/vpc-0123456789abcdef0" aws:RequestedRegion=us-east-1
+  simula allowed "abrir túnel até máquina do lab" ssm:StartSession "$instancia" ssm:resourceTag/env=lab
+  simula negado "abrir túnel até máquina sem a tag" ssm:StartSession "$instancia"
+  simula negado "abrir shell sem chave SSH" ssm:StartSession "arn:aws:ssm:${regiao}:${conta}:document/SSM-SessionManagerRunShell"
   if [ "$falhas" != 0 ]; then
     echo "$falhas conferência(s) falharam"
     return 1

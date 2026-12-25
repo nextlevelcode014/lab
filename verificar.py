@@ -24,6 +24,7 @@ ROADMAP = EXPERIMENTOS / "roadmap-terraform"
 CONSUMIDORES = {
     Path("modules/aws-rede"): {
         EXPERIMENTOS / "aws-base",
+        EXPERIMENTOS / "k3s",
     },
     Path("modules/proxmox-vm"): {
         EXPERIMENTOS / "audiobookshelf",

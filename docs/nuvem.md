@@ -59,6 +59,10 @@ serviço. Ele vale só para as roles de `/lab/` e só para o EC2: sem esse
 limite, o `lab-terraform` ligaria uma role de admin a uma máquina, entraria
 nela e usaria a credencial.
 
+O `lab-terraform` também abre o túnel SSH do Session Manager, só até máquinas
+com `env=lab`. O shell comum, que não pede chave, fica com o admin: assim,
+entrar pelo túnel exige a credencial do IAM **e** a chave SSH.
+
 Contra a conta alta, a policy nega instância fora de `t3.micro`, `t3.small`,
 `t4g.micro` e `t4g.small`, e nega reserva de capacidade. Ela não limita a
 quantidade de máquinas, o disco nem o NAT gateway, e não impede mudar o tipo
@@ -96,7 +100,7 @@ Depois de criar ou atualizar, confira as travas, ainda no CloudShell:
 bash aws.sh conferir
 ```
 
-Ele pergunta ao simulador do IAM, sem criar nada. Confira: oito linhas
+Ele pergunta ao simulador do IAM, sem criar nada. Confira: onze linhas
 começando com `ok`. Uma `FALHA` logo depois de atualizar pode ser só a
 policy nova se espalhando: espere um minuto e rode de novo.
 
