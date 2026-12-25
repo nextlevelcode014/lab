@@ -122,9 +122,10 @@ resource "ansible_host" "no" {
   for_each = local.nos
 
   name   = "lab-k3s-${each.key}"
-  groups = [each.value]
+  groups = ["k3s_cluster", each.value] # os nomes que o k3s-ansible espera
   variables = {
     ansible_host = aws_instance.no[each.key].id
     ansible_user = "ec2-user"
+    ip_privado   = aws_instance.no[each.key].private_ip # por onde os agents acham o server
   }
 }

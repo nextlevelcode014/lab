@@ -1,0 +1,13 @@
+---
+# Sem agent-token, a coleção entregaria aos agents o token do server, que dá
+# controle total do cluster.
+server_config_yaml: |
+  node-name: {{ inventory_hostname }}
+  agent-token: {{ k3s_token_dos_agents }}
+  secrets-encryption: true
+k3s_server_config_mode: "0600" # o padrão, 0644, deixaria o token à vista
+
+# A coleção juntaria a credencial de admin ao ~/.kube/config de quem roda.
+# Assim ela fica num arquivo só dela, e fora do home do ec2-user.
+kubeconfig: ~/.kube/lab-k3s.yaml
+user_kubectl: false

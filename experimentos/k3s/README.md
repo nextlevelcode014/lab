@@ -6,7 +6,7 @@ com Helm é o próximo passo.
 | Etapa | O que sobe | Estado |
 |---|---|---|
 | 1. Nós | rede, três máquinas e o SSH por dentro do Session Manager | pronta |
-| 2. Cluster | k3s instalado pelo Ansible | pronta |
+| 2. Cluster | k3s instalado pelo [k3s-ansible](https://github.com/k3s-io/k3s-ansible) | pronta |
 | 3. Serviço | uma aplicação publicada com Helm | a fazer |
 
 ## Os nós
@@ -51,26 +51,33 @@ com Helm é o próximo passo.
 
 ## O cluster
 
+Quem instala é a coleção do próprio projeto k3s, a `k3s.orchestration`. Aqui
+ficam só as escolhas, em `ansible/group_vars/`, e a versão dela, presa a um
+commit em `ansible/collections/requirements.yml`.
+
 ```
- server: gera o token dos agents ──> k3s põe na frente o hash do certificado
-                                              │ o Ansible copia
- agent:  confere o hash do server ──> só então mostra o token ──> entra
+ group_vars ──> k3s.orchestration.site ──┬─> prepara todos os nós
+                                         ├─> server: instala e liga
+                                         └─> agents: entram com o token
 ```
 
-- **O token dos agents não é o do server.** O do server dá controle total do
-  cluster; o dos agents só deixa uma máquina entrar.
-- **O hash no começo do token (`K10...`)** faz o agent conferir com quem fala
-  antes de mostrar a senha. Só com a senha, ele confiaria em quem respondesse.
+- **Os agents têm um token só deles.** Por padrão, a coleção lhes entrega o do
+  server, que dá controle total do cluster. O deles só deixa uma máquina entrar.
+  Ele nasce na primeira rodada, em `.private/`, fora do git.
+- **O que esse token não faz:** o do server traz o hash do certificado, com que
+  o agent confere com quem fala. O nosso é só a senha, e o agent confia em quem
+  responde no IP do server. Aqui, só outro nó alcança essa porta.
+- **O que a coleção não fixa:** ela baixa o instalador de `get.k3s.io` sem
+  conferir a soma. Vir do projeto oficial dá confiança na origem, não no
+  conteúdo. A versão do k3s é fixa, e o binário, o instalador confere contra a
+  release. Para o lab basta; em produção mais rígida, use o `airgap_dir` da
+  coleção, com o `k3s-install.sh` e o binário já conferidos dentro dele.
 - **`secrets-encryption`:** um Secret do Kubernetes é só base64. Com esta opção,
   ele fica cifrado no banco. A chave mora no mesmo disco, então isso protege uma
   cópia do banco, e não a máquina tomada.
 - **O que vem junto no k3s:** Traefik (Ingress), ServiceLB, `local-path`
   (volumes no disco do nó), CoreDNS e metrics-server.
-- **O `kubectl` roda no server**, como `k3s kubectl`. A credencial de admin do
-  cluster ainda não sai de lá.
-- **Existe pronto:** o [k3s-ansible](https://github.com/k3s-io/k3s-ansible), do
-  próprio projeto, também cobre três servers e atualização. Aqui é à mão para
-  ver cada peça; para uso real, comece por ele.
+- **O `kubectl` roda no server**, como `k3s kubectl`.
 
 ## Antes de subir
 
@@ -91,6 +98,15 @@ com Helm é o próximo passo.
    cp terraform.tfvars.example terraform.tfvars    # e cole a sua chave pública
    ssh-add -l                                      # a chave aparece na lista
    ```
+4. A coleção, e a biblioteca `netaddr` do Python, que ela usa (no Arch,
+   `sudo pacman -S python-netaddr`; ela precisa estar no mesmo Python do
+   Ansible):
+
+   ```bash
+   cd experimentos/k3s/ansible
+   ansible-galaxy collection install -r collections/requirements.yml
+   ansible localhost -m debug -a "msg={{ '10.0.0.1' | ansible.utils.ipwrap }}"    # 10.0.0.1
+   ```
 
 ## Subir
 
@@ -108,11 +124,20 @@ Depois, o cluster. De dentro de `experimentos/k3s/ansible`, sem `--limit`,
 porque os agents dependem do que o server gera:
 
 ```bash
-ansible-playbook playbook.yml
+ansible-playbook k3s.orchestration.site
 ```
 
-O playbook só termina quando os três nós ficam `Ready`. Uma segunda rodada
-deve dar `changed=0`.
+- **Não use `--diff`:** ele mostraria o token na tela.
+- **Um erro vermelho em `Check whether kubectl is installed`**, seguido de
+  `...ignoring`, só diz que a sua máquina não tem `kubectl`.
+- **Com `kubectl` na sua máquina**, a coleção grava a credencial de admin em
+  `~/.kube/lab-k3s.yaml`, legível por outros usuários: rode
+  `chmod 600 ~/.kube/lab-k3s.yaml`.
+- **Uma segunda rodada nunca dá `changed=0`:** a coleção marca o instalador como
+  mudança toda vez. O que ela garante é não reiniciar o k3s se nada mudou.
+
+Para atualizar o k3s, troque o `k3s_version` e rode o mesmo comando. Com mais de
+um server, some `-e k3s_server_serial=1`, para trocarem um por vez.
 
 ## Conferir
 
@@ -204,3 +229,6 @@ aws ec2 describe-instances --profile lab --filters Name=tag:experimento,Values=k
 aws ec2 describe-volumes --profile lab --filters Name=tag:env,Values=lab --query 'Volumes[].VolumeId' --output json
 aws ec2 describe-vpcs --profile lab --filters Name=tag:experimento,Values=k3s --query 'Vpcs[].VpcId' --output json
 ```
+
+Na sua máquina sobram `.private/`, com o token, e o `~/.kube/lab-k3s.yaml`, se
+ele foi criado. Sem o cluster, nenhum dos dois serve para nada.

@@ -1,0 +1,5 @@
+---
+# A variável que a coleção usa para entrar no cluster. Só neste grupo: no
+# server, ela viraria o token de admin.
+token: "{{ k3s_token_dos_agents }}"
+extra_agent_args: "--node-name {{ inventory_hostname }}"

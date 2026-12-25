@@ -1,0 +1,7 @@
+---
+# A coleção do próprio projeto k3s. Presa ao commit da 1.3.0: uma tag pode ser
+# movida, um commit não.
+collections:
+  - name: https://github.com/k3s-io/k3s-ansible.git
+    type: git
+    version: 35b8e149906f6c6aff503c51c9d18eeaba629591

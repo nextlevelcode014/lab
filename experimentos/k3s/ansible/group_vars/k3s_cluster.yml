@@ -1,0 +1,17 @@
+---
+# Subir a versão: troque aqui e rode o mesmo k3s.orchestration.site.
+k3s_version: v1.37.4+k3s1
+
+# Onde os agents acham o server: o IP privado, que o Terraform informa. O
+# padrão seria o ansible_host, que aqui é o id da instância.
+api_endpoint: "{{ hostvars[groups['server'][0]].ip_privado }}"
+
+# O instalador toma o Amazon Linux 2023 por CentOS 8 e instalaria a policy de
+# SELinux de lá. O AL2023 vem em modo permissive, que só registra. Em produção:
+# enforcing, com a policy certa.
+extra_install_envs:
+  INSTALL_K3S_SKIP_SELINUX_RPM: "true"
+
+# Nasce sozinho na primeira rodada, em .private/ (fora do git). Em produção,
+# viria do vault.
+k3s_token_dos_agents: "{{ lookup('ansible.builtin.password', inventory_dir ~ '/../.private/token-dos-agents', length=64, chars=['ascii_letters', 'digits']) }}"
