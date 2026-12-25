@@ -9,7 +9,7 @@ etapa entra aqui quando é feita.
 | 2. EC2 | máquina com shell pelo Session Manager | pronta |
 | 3. IAM role | máquina que lê um bucket sem chave gravada nela | pronta |
 | 4. ALB e Auto Scaling | serviço que sobrevive à perda de uma máquina | pronta |
-| 5. Quebrar de propósito | o sintoma de cada falha | a fazer |
+| 5. Quebrar de propósito | o sintoma de cada falha | pronta |
 
 ## A rede
 
@@ -159,7 +159,9 @@ aws ec2 describe-route-tables --profile lab \
 No console, como o usuário admin, porque o `lab-terraform` não pode abrir
 sessão: **EC2 → Instances → `lab-aws-base-maquina` → Connect → Session
 Manager → Connect**. O agente leva um ou dois minutos para aparecer depois do
-`apply`. No shell que abrir:
+`apply`. Se o botão não abrir nada, o navegador pode ter barrado a aba nova: use
+o CloudShell, na barra do console, com `aws ssm start-session --target <id>`. No
+shell que abrir:
 
 ```bash
 whoami                        # ssm-user
@@ -248,6 +250,87 @@ curl -m 5 http://IP:8080
 ### No fim de tudo
 
 Um segundo `tofu plan` deve responder `No changes`.
+
+## Quebrar de propósito
+
+Cada falha é feita pela CLI, por fora do código, e uma por vez. Antes de cada
+uma, escreva o que espera ver: a diferença entre a previsão e o sintoma é o que
+ensina.
+
+| O que sai | Cliente | Máquinas no ALB | Auto Scaling | `tofu plan` |
+|---|---|---|---|---|
+| regra da 8080 | `504` depois de 10 s | `unhealthy`, `Target.Timeout` | troca máquinas boas, sem parar | `1 to add` |
+| rota para a internet | timeout, sem código HTTP | `healthy` | nada | `1 to add` |
+| IP público da máquina avulsa | não a usa | não está nele | não está nele | `No changes` |
+
+Em todas, os comandos rodam de dentro de `terraform/`, com este laço em outro
+terminal. O código `000` é o `curl` dizendo que nenhuma resposta voltou:
+
+```bash
+url=$(tofu output -raw servico)
+while sleep 2; do echo "$(date +%T) $(curl -s -o /dev/null -m 15 -w '%{http_code} %{time_total}s' "$url")"; done
+```
+
+O que o ALB acha das máquinas:
+
+```bash
+aws elbv2 describe-target-health --profile lab \
+  --target-group-arn "$(echo aws_lb_target_group.servico.arn | tofu console | tr -d '"')" \
+  --query 'TargetHealthDescriptions[].[Target.Id,TargetHealth.State,TargetHealth.Reason]' --output text
+```
+
+### A regra do security group
+
+```bash
+aws ec2 revoke-security-group-ingress --profile lab \
+  --group-id "$(echo aws_security_group.servico.id | tofu console | tr -d '"')" \
+  --security-group-rule-ids "$(echo aws_vpc_security_group_ingress_rule.servico_alb.id | tofu console | tr -d '"')"
+```
+
+- **`504`, e não `503`:** com todas as máquinas reprovadas, o ALB manda tráfego
+  para todas assim mesmo e desiste em 10 s. O `503` é de quando não há máquina
+  registrada.
+- **O Auto Scaling conserta máquina, não configuração.** A nova nasce atrás da
+  mesma regra que falta, e ele a troca de novo. Várias máquinas com
+  `Target.Timeout` ao mesmo tempo apontam para o que elas têm em comum.
+- **Timeout é pacote descartado.** Serviço parado numa máquina alcançável recusa
+  a conexão na hora.
+
+Conserto: `tofu apply`.
+
+### A rota para a internet
+
+```bash
+aws ec2 delete-route --profile lab --destination-cidr-block 0.0.0.0/0 \
+  --route-table-id "$(aws ec2 describe-route-tables --profile lab \
+    --filters Name=tag:Name,Values=lab-aws-base-publica \
+    --query 'RouteTables[0].RouteTableId' --output text)"
+```
+
+- **O site some, e a AWS vê tudo saudável.** O health check usa a rota local da
+  VPC, que continua lá. Só um monitor de fora percebe esta falha.
+- **Um código HTTP, mesmo de erro, prova que se chegou ao ALB.** Sem código, o
+  problema está antes dele ou no caminho de volta.
+
+Conserto: `tofu apply`.
+
+### O IP público
+
+Com uma sessão do Session Manager aberta na `lab-aws-base-maquina`:
+
+```bash
+aws ec2 modify-network-interface-attribute --profile lab --no-associate-public-ip-address \
+  --network-interface-id "$(echo aws_instance.maquina.primary_network_interface_id | tofu console | tr -d '"')"
+```
+
+- **O shell congela**, com a rota e o security group intactos. O Session Manager
+  atende num endereço público, e o internet gateway só traduz quem tem IP
+  público. O caminho por dentro da AWS existe, mas com VPC endpoints.
+- **`No changes` não quer dizer que nada mudou.** O IP vem do padrão da
+  sub-rede, e não do código, e o OpenTofu só acusa o que o código declara.
+
+Conserto, que o `apply` não faz: o mesmo comando com
+`--associate-public-ip-address`. O shell volta sozinho, e o IP é outro.
 
 ## Destruir
 
