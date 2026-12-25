@@ -1,12 +1,12 @@
 # k3s
 
-Um cluster k3s em três máquinas EC2: 1 server e 2 agents. Por enquanto sobem as
-máquinas e o acesso a elas; instalar o k3s é o próximo passo.
+Um cluster k3s em três máquinas EC2: 1 server e 2 agents. Publicar um serviço
+com Helm é o próximo passo.
 
 | Etapa | O que sobe | Estado |
 |---|---|---|
 | 1. Nós | rede, três máquinas e o SSH por dentro do Session Manager | pronta |
-| 2. Cluster | k3s instalado pelo Ansible | a fazer |
+| 2. Cluster | k3s instalado pelo Ansible | pronta |
 | 3. Serviço | uma aplicação publicada com Helm | a fazer |
 
 ## Os nós
@@ -49,6 +49,29 @@ máquinas e o acesso a elas; instalar o k3s é o próximo passo.
 - **O que se perde:** o conteúdo da sessão não vai para o log da AWS, porque
   para ela são bytes cifrados. O CloudTrail registra só quem abriu e quando.
 
+## O cluster
+
+```
+ server: gera o token dos agents ──> k3s põe na frente o hash do certificado
+                                              │ o Ansible copia
+ agent:  confere o hash do server ──> só então mostra o token ──> entra
+```
+
+- **O token dos agents não é o do server.** O do server dá controle total do
+  cluster; o dos agents só deixa uma máquina entrar.
+- **O hash no começo do token (`K10...`)** faz o agent conferir com quem fala
+  antes de mostrar a senha. Só com a senha, ele confiaria em quem respondesse.
+- **`secrets-encryption`:** um Secret do Kubernetes é só base64. Com esta opção,
+  ele fica cifrado no banco. A chave mora no mesmo disco, então isso protege uma
+  cópia do banco, e não a máquina tomada.
+- **O que vem junto no k3s:** Traefik (Ingress), ServiceLB, `local-path`
+  (volumes no disco do nó), CoreDNS e metrics-server.
+- **O `kubectl` roda no server**, como `k3s kubectl`. A credencial de admin do
+  cluster ainda não sai de lá.
+- **Existe pronto:** o [k3s-ansible](https://github.com/k3s-io/k3s-ansible), do
+  próprio projeto, também cobre três servers e atualização. Aqui é à mão para
+  ver cada peça; para uso real, comece por ele.
+
 ## Antes de subir
 
 1. O `bootstrap/aws.sh` atualizado, no CloudShell, seguido de
@@ -81,7 +104,19 @@ tofu apply
 São três `t4g.small` com disco e IP público, cobradas enquanto existirem:
 destrua ao terminar.
 
+Depois, o cluster. De dentro de `experimentos/k3s/ansible`, sem `--limit`,
+porque os agents dependem do que o server gera:
+
+```bash
+ansible-playbook playbook.yml
+```
+
+O playbook só termina quando os três nós ficam `Ready`. Uma segunda rodada
+deve dar `changed=0`.
+
 ## Conferir
+
+### O acesso
 
 O agente leva um ou dois minutos para aparecer depois do `apply`. De dentro de
 `ansible/`:
@@ -108,6 +143,52 @@ aws ec2 describe-security-groups --profile lab \
 ```
 
 Um segundo `tofu plan` deve responder `No changes`.
+
+### O cluster
+
+De dentro de `ansible/`:
+
+```bash
+ansible server -b -a 'k3s kubectl get nodes -o wide'    # três Ready
+ansible server -b -a 'k3s kubectl get pods -A'          # Running ou Completed
+ansible server -b -a 'k3s secrets-encrypt status'       # Enabled
+```
+
+### A rede entre os pods
+
+`Ready` não prova esta parte. Suba três cópias de um site que responde o próprio
+nome, com um Service na frente:
+
+```bash
+ansible server -b -a 'k3s kubectl create deployment site --image=traefik/whoami:v1.11 --replicas=3'
+ansible server -b -a 'k3s kubectl expose deployment site --port=80'
+ansible server -b -a 'k3s kubectl get pods -l app=site -o wide'
+ansible server -b -a 'k3s kubectl get service site'
+```
+
+Com o `CLUSTER-IP` do último no lugar de `IP`, chame o site de cada nó:
+
+```bash
+ansible all -m shell -a 'for i in $(seq 12); do curl -s -m 2 http://IP | grep Hostname || echo TIMEOUT; done | sort | uniq -c'
+```
+
+De todo nó aparecem os três pods, e nenhum `TIMEOUT`. Para ver o exercício da
+8472, tire a regra e repita:
+
+```bash
+aws ec2 revoke-security-group-ingress --profile lab \
+  --group-id "$(echo aws_security_group.no.id | tofu -chdir=../terraform console | tr -d '"')" \
+  --security-group-rule-ids "$(echo 'aws_vpc_security_group_ingress_rule.entre_nos["vxlan"].id' | tofu -chdir=../terraform console | tr -d '"')"
+```
+
+Cada nó passa a alcançar só o pod que mora nele, e o resto dá `TIMEOUT`, com
+`get nodes` ainda em `Ready`. Conserto: `tofu -chdir=../terraform apply`.
+
+No fim, apague o site:
+
+```bash
+ansible server -b -a 'k3s kubectl delete deployment,service site'
+```
 
 ## Destruir
 

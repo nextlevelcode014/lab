@@ -11,7 +11,7 @@ locals {
   portas_entre_nos = {
     api     = { protocolo = "tcp", porta = 6443, para = "API do cluster" }
     vxlan   = { protocolo = "udp", porta = 8472, para = "Rede dos pods, VXLAN do flannel" }
-    kubelet = { protocolo = "tcp", porta = 10250, para = "Kubelet: metricas, logs e exec" }
+    kubelet = { protocolo = "tcp", porta = 10250, para = "Kubelet: metricas" }
   }
 }
 

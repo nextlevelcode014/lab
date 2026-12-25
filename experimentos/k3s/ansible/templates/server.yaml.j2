@@ -1,0 +1,4 @@
+node-name: {{ inventory_hostname }}
+agent-token-file: /etc/rancher/k3s/agent-token
+# Um Secret do Kubernetes é só base64. Com isto, ele fica cifrado no banco.
+secrets-encryption: true
