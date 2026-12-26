@@ -1,0 +1,14 @@
+# A `view` já vem no Kubernetes e deixa os Secrets de fora: quem os lê pode agir
+# com as contas que eles guardam. O RoleBinding a prende a este namespace; um
+# ClusterRoleBinding a daria no cluster inteiro.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: leitora-ve-o-forgejo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  - kind: ServiceAccount
+    name: leitora

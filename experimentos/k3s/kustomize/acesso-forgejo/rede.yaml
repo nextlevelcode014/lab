@@ -1,0 +1,22 @@
+# Sem política, todo pod do cluster alcança o Forgejo. Com esta, só o Traefik.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: so-o-traefik-entra
+spec:
+  podSelector: {} # todos os pods do namespace, inclusive os que vierem depois
+  policyTypes: [Ingress] # a saída segue livre: espelhos e webhooks vão à internet
+  ingress:
+    - from:
+        # Um item só, com as duas condições: é um E. Um traço antes do
+        # podSelector faria dois itens, um OU: entrariam o kube-system inteiro e
+        # qualquer pod deste namespace com essa label.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 3000 # a do contêiner, e não a do Service

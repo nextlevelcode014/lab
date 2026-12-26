@@ -13,12 +13,13 @@ cada passo você instala uma peça e a testa antes de seguir.
 | [4. SearXNG](#4-searxng) (opcional) | Helm, três cópias | o site sobrevive à perda de um nó |
 | [5. Forgejo no disco do nó](#5-forgejo-no-disco-do-nó) | Helm, uma cópia | sem o nó, o site não volta |
 | [6. Forgejo no EBS](#6-forgejo-no-ebs) | driver de discos e Helm | o disco muda de nó, com os dados |
-| [7. Destruir](#7-destruir) | o disco, e depois o `tofu destroy` | nada fica cobrando |
+| [7. Fechar o Forgejo](#7-fechar-o-forgejo) | NetworkPolicy e RBAC | só o Traefik entra, e uma conta que só lê |
+| [8. Destruir](#8-destruir) | o disco, e depois o `tofu destroy` | nada fica cobrando |
 
 O porquê de cada peça está em [Como funciona](#como-funciona).
 
 **As máquinas são cobradas enquanto existirem**, a uns US$ 0,08 por hora
-([O custo](#o-custo)). Se parar no meio, vá ao passo 7.
+([O custo](#o-custo)). Se parar no meio, vá ao passo 8.
 
 ## 0. Preparar
 
@@ -428,7 +429,46 @@ kubectl wait --for=condition=Ready "node/$NO" --timeout=5m
 kubectl taint nodes "$NO" node.kubernetes.io/out-of-service=nodeshutdown:NoExecute-
 ```
 
-## 7. Destruir
+## 7. Fechar o Forgejo
+
+Serve para o Forgejo do passo 5 ou do 6. Por padrão, todo pod do cluster alcança
+todos os outros, até de outro namespace. Um pod qualquer prova isso, com a resposta
+`"status": "pass"`:
+
+```bash
+kubectl run curioso --rm -i --restart=Never --image=busybox:1.37 -- wget -qO- -T 3 http://forgejo-http.forgejo:3000/api/healthz
+```
+
+Aplique a política de rede e a conta de leitura:
+
+```bash
+kubectl apply -k kustomize/acesso-forgejo
+```
+
+### Teste: só o Traefik entra
+
+Repita o `curioso`: agora dá `Connection refused`. O site continua abrindo em
+<http://forgejo.localhost:8080>, porque o caminho dele passa pelo Traefik.
+
+**Repita este teste sempre que mudar uma política.** A API aceita e responde
+`created` mesmo que nada no cluster a aplique, ou que ela libere mais do que parece.
+
+### Teste: a conta que só lê
+
+O `--as` faz o pedido no lugar da conta:
+
+```bash
+LEITORA=system:serviceaccount:forgejo:leitora
+kubectl -n forgejo get pods --as=$LEITORA                       # lista
+kubectl -n forgejo get secrets --as=$LEITORA                    # Forbidden
+kubectl -n kube-system get pods --as=$LEITORA                   # Forbidden
+kubectl -n forgejo auth can-i create pods --as=$LEITORA         # no
+```
+
+O `create pods` importa tanto quanto o `get secrets`: quem cria um pod escolhe quais
+Secrets do namespace ele recebe, e os lê por ali.
+
+## 8. Destruir
 
 **O disco do Forgejo primeiro**, se você chegou ao passo 6. Quem o criou foi o
 cluster, e o tofu não o conhece: sem isto, ele sobrevive ao `destroy` e continua
@@ -595,6 +635,28 @@ O driver de EBS tem duas partes:
 - **O driver vem por Kustomize**, que parte dos manifestos do projeto e aplica
   ajustes por cima. O Helm só muda o que o chart prevê, e o do driver não prevê o
   `hostNetwork` no controller.
+
+### Quem alcança o Forgejo
+
+```
+ rede   Traefik (kube-system) ──> 3000 ──> Forgejo
+        qualquer outro pod ─────> ✗
+
+ API    leitora ──RoleBinding──> view, só no namespace forgejo
+                                 (sem Secrets, sem criar nada)
+```
+
+- **A NetworkPolicy funciona ao contrário do security group.** Sem nenhuma, tudo
+  entra. O pod só se fecha quando uma política o seleciona, e aí entra apenas o que
+  alguma delas libera. Elas se somam, e não há regra de negar.
+- **A label é a identidade.** Quem pode criar pods no `kube-system`, ou mudar as
+  labels de um, passa pela política. Por isso ela depende do RBAC.
+- **A saída segue livre.** O Forgejo busca espelhos e chama webhooks na internet.
+  Fechá-la pediria liberar também o DNS, senão nenhum nome resolve.
+- **O binding decide o alcance, não a role.** A mesma `view`, por um
+  ClusterRoleBinding, leria todos os namespaces.
+- **O `~/.kube/lab-k3s.yaml` passa por cima do RBAC:** ele é do grupo
+  `system:masters`. Serve para administrar, e não para entregar a um robô.
 
 ### O custo
 
