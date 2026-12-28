@@ -87,8 +87,8 @@ cd ../ansible
 ansible-playbook playbook.yml > /tmp/artex-vm.log 2>&1; tail -5 /tmp/artex-vm.log
 ```
 
-O playbook pede a senha do vault antes de começar; digite-a mesmo sem ver a
-pergunta no terminal. **Confira:** `failed=0`, e o painel abre em
+O playbook pede a senha do vault do lab. **Confira:** `failed=0`, e o painel
+abre em
 `http://lab-artex:8787`.
 
 ## 3. O painel (à mão: é a tela de primeiro acesso)
