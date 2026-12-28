@@ -1,0 +1,26 @@
+# Fecha (ou reabre) a saída dos containers. Fechada, eles só alcançam o modelo
+# (443) e os resolvedores de DNS. O ARTEX roda comandos escolhidos por um
+# modelo: o escopo da tarefa é a primeira barreira, esta é a segunda.
+#
+#   ansible-playbook saida.yml -e modelo_host=<host da URL, sem https://>
+#   ansible-playbook saida.yml -e aberta=true
+#
+# Vale para o que sai de container; o SSH e o Tailscale da VM não passam por
+# aqui. Não sobrevive a reboot, e o IP do modelo pode mudar: rode de novo.
+- name: Saída dos containers do ARTEX
+  hosts: artex
+  become: true
+  gather_facts: false
+  vars:
+    aberta: false
+    modelo_host: ""
+  tasks:
+    - name: Exigir o host do modelo para fechar
+      ansible.builtin.assert:
+        that: aberta | bool or modelo_host is match('^[A-Za-z0-9.-]+$')
+        fail_msg: "Passe -e modelo_host=<host> (sem https://) ou -e aberta=true."
+
+    - name: Aplicar as regras
+      ansible.builtin.script:
+        cmd: "templates/saida.sh {{ 'abrir' if aberta | bool else modelo_host }}"
+      changed_when: true

@@ -1,0 +1,169 @@
+# ARTEX numa VM do lab: Tailscale com tag:lab, Docker do Ubuntu, a stack pelas
+# imagens publicadas (nada é compilado aqui) e o Juice Shop como alvo. A base
+# (DNS e Tailscale) é a do experimento audiobookshelf.
+- name: ARTEX no lab
+  hosts: artex
+  become: true
+  gather_facts: false
+  vars_files:
+    - "{{ playbook_dir }}/../../../vault.yml"
+  vars:
+    # Tag e commit juntos: a tag escolhe as imagens, o commit fixa o compose e
+    # as skills montadas no painel.
+    artex_versao: "0.7.2"
+    artex_commit: 1418228fc374b9df6bcb2fa1dded695571bf7ceb
+    juice_versao: "v20.5.0"
+    artex_dir: /opt/artex
+    alvo_dir: /opt/alvo
+
+  pre_tasks:
+    - name: Exigir a auth key do Tailscale no vault
+      ansible.builtin.assert:
+        that: vault_tailscale_authkey is defined and vault_tailscale_authkey | length > 0
+        fail_msg: >-
+          Falta vault_tailscale_authkey no vault.yml da raiz do lab
+          (docs/tailscale.md).
+      run_once: true
+
+    - name: Esperar o SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+    # Mesmo motivo do experimento coolify: sem esperar, o apt briga pela
+    # trava com o cloud-init. O rc 2 é só o aviso de `user:` DEPRECATED.
+    - name: Esperar o cloud-init terminar
+      ansible.builtin.command: cloud-init status --wait --format json
+      register: lab_cloud_init
+      changed_when: false
+      failed_when: >-
+        lab_cloud_init.rc not in [0, 2]
+        or (lab_cloud_init.stdout | from_json).errors | length > 0
+
+    # DNS por TLS (porta 853): Quad9 primeiro e Cloudflare de reserva. Uma
+    # rede pode bloquear um provedor inteiro (53, 853 e 443); o resolved
+    # troca de servidor sozinho quando um falha. Cifrado, a rede também não vê o que o lab consulta.
+    #
+    # Os servidores vão no link eth0, com o nome para validar o certificado
+    # (#dns.quad9.net). O cloud-init já põe o Quad9 ali, mas sem nome, e o
+    # resolved usa o servidor do link antes do global: com TLS e sem nome, a
+    # consulta não completa. O DNS= vazio apaga a lista do netplan.
+    - name: Criar os diretórios de config do DNS
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - /etc/systemd/network/10-netplan-eth0.network.d
+        - /etc/systemd/resolved.conf.d
+
+    - name: Pôr o Quad9 e a Cloudflare com nome no eth0
+      ansible.builtin.copy:
+        dest: /etc/systemd/network/10-netplan-eth0.network.d/lab-dns.conf
+        mode: "0644"
+        content: |
+          # Gerido pelo Ansible (experimento do lab).
+          [Network]
+          DNS=
+          DNS=9.9.9.9#dns.quad9.net 1.1.1.1#cloudflare-dns.com 149.112.112.112#dns.quad9.net 1.0.0.1#cloudflare-dns.com
+          DNSOverTLS=yes
+      register: lab_dns_link
+
+    - name: Exigir TLS no resolved
+      ansible.builtin.copy:
+        dest: /etc/systemd/resolved.conf.d/lab-dns.conf
+        mode: "0644"
+        content: |
+          # Gerido pelo Ansible (experimento do lab).
+          [Resolve]
+          DNSOverTLS=yes
+      register: lab_dns_resolved
+
+    - name: Aplicar o DNS no eth0
+      ansible.builtin.shell: networkctl reload && networkctl reconfigure eth0
+      when: lab_dns_link is changed
+      changed_when: true
+
+    - name: Aplicar o DNS no resolved
+      ansible.builtin.systemd_service:
+        name: systemd-resolved
+        state: restarted
+      when: lab_dns_link is changed or lab_dns_resolved is changed
+
+    - name: Coletar fatos
+      ansible.builtin.setup:
+
+  roles:
+    - role: artis3n.tailscale.machine
+      vars:
+        tailscale_authkey: "{{ vault_tailscale_authkey }}"
+        # --accept-dns=false: o DNS da tailnet não é alcançável pelo tag:lab
+        # (ACL); a VM fica no DNS por TLS acima.
+        tailscale_args: "--ssh --accept-dns=false --hostname={{ inventory_hostname }}"
+
+  tasks:
+    - name: Instalar o Docker, o compose e o git
+      ansible.builtin.apt:
+        name:
+          - docker.io
+          - docker-compose-v2
+          - git
+        update_cache: true
+
+    - name: Baixar o ARTEX no commit fixado
+      ansible.builtin.git:
+        repo: https://github.com/BaaRai/ARTEX.git
+        dest: "{{ artex_dir }}"
+        version: "{{ artex_commit }}"
+
+    # Gerado uma vez, na própria VM: os dois segredos morrem com ela.
+    - name: Gerar o .env do ARTEX
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          umask 077
+          {
+            echo "ARTEX_IMAGE_TAG={{ artex_versao }}"
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+            echo "ARTEX_RUNNER_TOKEN=$(openssl rand -hex 32)"
+            echo "ARTEX_BIND_ADDR={{ ansible_facts['tailscale0']['ipv4']['address'] }}"
+            echo "ARTEX_HOST_WORKSPACE_ROOT={{ artex_dir }}/data/tasks"
+            echo "ARTEX_HOST_AUDIT_ROOT={{ artex_dir }}/data/egress-audit"
+            echo "ARTEX_TASK_BUDGET_TOKENS=1000000"
+          } > .env
+        chdir: "{{ artex_dir }}"
+        creates: "{{ artex_dir }}/.env"
+
+    # O worker e o egress-proxy ficam no profile build-only: o `up` não os
+    # baixa, e é o runner que os cria a cada tarefa.
+    - name: Baixar as imagens
+      ansible.builtin.command:
+        cmd: docker compose -f docker-compose.ghcr.yml --profile build-only pull --quiet
+        chdir: "{{ artex_dir }}"
+      changed_when: false
+
+    - name: Subir o ARTEX
+      community.docker.docker_compose_v2:
+        project_src: "{{ artex_dir }}"
+        files: [docker-compose.ghcr.yml]
+
+    - name: Criar o diretório do alvo
+      ansible.builtin.file:
+        path: "{{ alvo_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Gravar o compose do alvo
+      ansible.builtin.template:
+        src: alvo.yml.j2
+        dest: "{{ alvo_dir }}/compose.yml"
+        mode: "0644"
+
+    - name: Subir o Juice Shop
+      community.docker.docker_compose_v2:
+        project_src: "{{ alvo_dir }}"
+
+    - name: Onde abrir
+      ansible.builtin.debug:
+        msg: >-
+          Painel: http://{{ inventory_hostname }}:8787 (tailnet). Escopo da
+          tarefa: {{ ansible_host }} (o Juice Shop, porta 3000).
