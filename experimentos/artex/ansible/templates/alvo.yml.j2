@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+# O alvo sai pelo IP da VM, e não por uma rede Docker: o egress-proxy do ARTEX
+# nega as redes dele e os gateways, mas alcança o IP da VM quando o escopo o
+# cobre. A vmbr2 é isolada, então o app vulnerável não fica na LAN.
+services:
+  juice-shop:
+    image: bkimminich/juice-shop:{{ juice_versao }}
+    restart: unless-stopped
+    ports:
+      - "{{ ansible_host }}:3000:3000"
