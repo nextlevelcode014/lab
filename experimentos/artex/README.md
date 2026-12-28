@@ -34,11 +34,11 @@ O host do CDN pode mudar com a região. Para conferir, o `location:` de
 `curl -sI` na URL do modelo diz qual é.
 
 ```bash
-sbx --cloud exec artex-modelo sh -c 'sudo apt-get update && sudo apt-get install -y build-essential cmake git libssl-dev && git clone --depth 1 https://github.com/ggml-org/llama.cpp ~/llama.cpp && cd ~/llama.cpp && git log -1 --oneline && cmake -B build && cmake --build build -j16 --target llama-server llama-bench' > /tmp/artex-build.log 2>&1; tail -5 /tmp/artex-build.log
+log=~/.local/share/sbx-agente/artex-build-$(date +%H%M).log; sbx --cloud exec artex-modelo sh -c 'sudo apt-get update && sudo apt-get install -y build-essential cmake git libssl-dev && git clone --depth 1 https://github.com/ggml-org/llama.cpp ~/llama.cpp && cd ~/llama.cpp && git log -1 --oneline && cmake -B build && cmake --build build -j16 --target llama-server llama-bench' > "$log" 2>&1; tail -5 "$log"
 ```
 
 ```bash
-sbx --cloud exec artex-modelo sh -c 'curl -fL -sS -o ~/gpt-oss-20b.gguf https://huggingface.co/ggml-org/gpt-oss-20b-GGUF/resolve/main/gpt-oss-20b-MXFP4.gguf && echo "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901  $HOME/gpt-oss-20b.gguf" | sha256sum -c' > /tmp/artex-modelo.log 2>&1; tail -2 /tmp/artex-modelo.log
+log=~/.local/share/sbx-agente/artex-modelo-$(date +%H%M).log; sbx --cloud exec artex-modelo sh -c 'curl -fL -sS -o ~/gpt-oss-20b.gguf https://huggingface.co/ggml-org/gpt-oss-20b-GGUF/resolve/main/gpt-oss-20b-MXFP4.gguf && echo "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901  $HOME/gpt-oss-20b.gguf" | sha256sum -c' > "$log" 2>&1; tail -2 "$log"
 ```
 
 Suba o servidor (a chave é gerada lá) e publique a porta:
@@ -75,21 +75,26 @@ Enquanto monta a VM, suspenda: `sbx --cloud stop artex-modelo`.
 
 ## 2. A VM
 
+Da raiz do repo. Os parênteses rodam o `cd` num subshell: o terminal
+continua na raiz, e o comando seguinte acha o caminho.
+
 ```bash
-cd experimentos/artex/terraform
-cp terraform.tfvars.example terraform.tfvars   # token do lab@pve + sua chave pública
-tofu init
-tofu apply
+cp experimentos/artex/terraform/terraform.tfvars.example experimentos/artex/terraform/terraform.tfvars
+```
+
+Preencha o token do `lab@pve` e a sua chave pública no `terraform.tfvars`.
+
+```bash
+(cd experimentos/artex/terraform && tofu init && tofu apply)
 ```
 
 ```bash
-cd ../ansible
-ansible-playbook playbook.yml > /tmp/artex-vm.log 2>&1; tail -5 /tmp/artex-vm.log
+log=~/.local/share/sbx-agente/artex-vm-$(date +%H%M).log; (cd experimentos/artex/ansible && ansible-playbook playbook.yml) > "$log" 2>&1; tail -5 "$log"
 ```
 
-O playbook pede a senha do vault do lab. **Confira:** `failed=0`, e o painel
-abre em
-`http://lab-artex:8787`.
+O playbook pede a senha do vault do lab, mesmo com a saída indo para o log:
+digite-a quando o terminal parar. **Confira:** `failed=0` no `PLAY RECAP`, e
+o painel abre em `http://lab-artex:8787`.
 
 ## 3. O painel (à mão: é a tela de primeiro acesso)
 
@@ -111,7 +116,7 @@ abre em
 Feche a saída dos containers, com o host da URL sem `https://`:
 
 ```bash
-ansible-playbook saida.yml -e modelo_host=HOST
+(cd experimentos/artex/ansible && ansible-playbook saida.yml -e modelo_host=HOST)
 ```
 
 **Confira**, da VM: o primeiro comando tem de falhar e o segundo responder `200`.
@@ -145,5 +150,5 @@ sbx --cloud rm artex-modelo
 ```
 
 ```bash
-cd experimentos/artex/terraform && tofu destroy && ssh-keygen -R 10.60.0.109
+(cd experimentos/artex/terraform && tofu destroy) && ssh-keygen -R 10.60.0.109
 ```
