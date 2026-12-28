@@ -116,6 +116,8 @@
         version: "{{ artex_commit }}"
 
     # Gerado uma vez, na própria VM: os dois segredos morrem com ela.
+    # O IP vem do tailscale na própria VM: os fatos foram coletados antes do
+    # role, quando tailscale0 ainda não existia.
     - name: Gerar o .env do ARTEX
       ansible.builtin.shell:
         cmd: |
@@ -125,7 +127,7 @@
             echo "ARTEX_IMAGE_TAG={{ artex_versao }}"
             echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
             echo "ARTEX_RUNNER_TOKEN=$(openssl rand -hex 32)"
-            echo "ARTEX_BIND_ADDR={{ ansible_facts['tailscale0']['ipv4']['address'] }}"
+            echo "ARTEX_BIND_ADDR=$(tailscale ip -4)"
             echo "ARTEX_HOST_WORKSPACE_ROOT={{ artex_dir }}/data/tasks"
             echo "ARTEX_HOST_AUDIT_ROOT={{ artex_dir }}/data/egress-audit"
             echo "ARTEX_TASK_BUDGET_TOKENS=1000000"
