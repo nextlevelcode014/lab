@@ -135,6 +135,7 @@
         - compose.yml
         - dnscrypt-proxy.toml
         - unbound.conf
+        - AdGuardHome-doh.yaml
         - dnscrypt/Dockerfile
         - unbound/Dockerfile
       register: dns_config

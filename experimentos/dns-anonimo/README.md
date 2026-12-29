@@ -56,14 +56,16 @@ Os comandos rodam da raiz do repo. Os logs vão para a caixa de troca do agente.
 log=~/.local/share/sbx-agente/dns-anonimo-ensaio-$(date +%H%M).log; ssh -J root@proxmox lab@10.60.0.110 'sudo /opt/dns-anonimo/ensaio.py' > "$log" 2>&1; grep -E '^==|RESULTADO|FALHOU' "$log"
 ```
 
-Leva uns dois minutos. Para repetir uma parte, passe o nome dela no fim
+Leva uns três minutos. Para repetir uma parte, passe o nome dela no fim
 (`ensaio.py latencia`).
 
 | Parte | O que olhar |
 |---|---|
 | `rotas` | as três rotas vivas, com o tempo de cada uma |
-| `latencia` | a mediana e o p95 com relay, contra o DoH direto e o Unbound |
-| `captura` | `RESULTADO: só relays`: nada direto ao resolvedor nem na porta 53 |
+| `latencia` | a mediana e o p95 com relay, contra o Unbound |
+| `doh` | o caminho direto ao DNS4EU, e quanto a reserva dele demora sem rede |
+| `captura` | `RESULTADO: nenhuma consulta fora dos relays` |
+| `perdas` | quantas consultas passam de 1,5 s em cada variante da configuração, pelos mesmos relays |
 | `queda-de-um-relay` | tudo respondido, e quanto foi pela reserva |
 | `queda-das-rotas-em-uso` | se ele troca de relay sozinho |
 | `queda-de-todas` | a reserva responde, em quanto tempo, e o healthcheck acusa |
@@ -79,7 +81,8 @@ ssh -N -J root@proxmox -L 8080:127.0.0.1:8080 lab@10.60.0.110
 
 ## O que já se sabe
 
-Testado com resolvedores e relays DNSCrypt locais, numa rede fechada:
+Testado com resolvedores e relays DNSCrypt locais, numa rede fechada, e lido no
+código do programa:
 
 - **O AdGuard tenta o upstream duas vezes antes da reserva.** Com
   `upstream_timeout: 3s`, a resposta leva 6 s, e a glibc desiste em 5. Por isso
@@ -92,6 +95,13 @@ Testado com resolvedores e relays DNSCrypt locais, numa rede fechada:
   certificado direto no resolvedor, que vê o nosso IP, e segue usando a rota
   morta. Aqui está desligado. Em troca, o resolvedor cujo relay não respondeu na
   partida fica fora até a renovação: por isso são três.
+- **Resposta grande custa consultas.** Quando uma resposta não cabe, ele estica
+  as próximas perguntas até 4096 bytes, e elas saem em fragmentos. Num relay que
+  perdia 40% dos fragmentos, a consulta demorou ou se perdeu, inclusive a de
+  nomes comuns que vieram depois. TCP não resolve: do relay ao resolvedor o
+  transporte é sempre UDP. As respostas crescem com as assinaturas do DNSSEC.
+- **Não use `fragments_blocked` com relay:** o programa passa a ignorar o
+  resolvedor.
 - **Sem as listas em disco e sem rede, o dnscrypt-proxy não sobe.** O volume
   `dnscrypt-cache` tem de sobreviver ao container.
 

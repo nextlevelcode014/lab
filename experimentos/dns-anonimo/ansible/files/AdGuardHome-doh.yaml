@@ -1,0 +1,16 @@
+# O caminho sem relay, para o ensaio comparar: DoH direto ao DNS4EU, com o
+# prazo de 3 s e sem cache.
+http:
+  address: 0.0.0.0:80
+users: []
+dns:
+  bind_hosts: [0.0.0.0]
+  port: 53
+  ratelimit: 0
+  upstream_dns: ["https://unfiltered.joindns4.eu/dns-query"]
+  fallback_dns: ["172.30.53.4:53"]
+  bootstrap_dns: ["172.30.53.4:53"]
+  upstream_mode: load_balance
+  upstream_timeout: 3s
+  cache_enabled: false
+schema_version: 34

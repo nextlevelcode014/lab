@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """Mede o DNS anonimizado e derruba as rotas dele, uma parte por vez.
 
-Roda como root na VM, ao lado do compose. Leva uns dois minutos. As quedas são
+Roda como root na VM, ao lado do compose. Leva uns três minutos. As quedas são
 regras de firewall dentro da rede do container, desfeitas no fim.
 """
 
 import base64
 from concurrent.futures import ThreadPoolExecutor
-import http.client
 import os
 import random
 import re
@@ -16,16 +15,26 @@ import statistics
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 
 ADGUARD, DNSCRYPT, UNBOUND = "172.30.53.2", "172.30.53.3", "172.30.53.4"
 REDE = "172.30.53."
-DOH = "unfiltered.joindns4.eu"
+# De onde o dnscrypt-proxy baixa as listas assinadas.
+LISTAS = ("raw.githubusercontent.com", "download.dnscrypt.info")
 SITES = """wikipedia.org debian.org kernel.org archlinux.org python.org mozilla.org
 eff.org torproject.org gnu.org openstreetmap.org archive.org ietf.org w3.org
 postgresql.org nginx.org sqlite.org rust-lang.org golang.org videolan.org
 libreoffice.org inkscape.org blender.org gimp.org krita.org kde.org gnome.org
 fsf.org isc.org ripe.net lacnic.net""".split()
+# O que uma casa consulta: quase tudo sem assinatura DNSSEC, resposta pequena.
+COMUNS = """www.google.com www.youtube.com www.whatsapp.com www.instagram.com
+www.facebook.com www.netflix.com open.spotify.com www.amazon.com.br www.reddit.com
+github.com www.microsoft.com www.apple.com play.googleapis.com fonts.gstatic.com
+www.globo.com www.uol.com.br www.mercadolivre.com.br www.twitch.tv discord.com
+telegram.org www.linkedin.com www.bing.com x.com stackoverflow.com www.steampowered.com
+i.ytimg.com connectivitycheck.gstatic.com graph.facebook.com api.github.com
+www.cloudflare.com""".split()
 
 
 def sh(*comando, falha=True):
@@ -39,21 +48,24 @@ def compose(*args, **kw):
     return sh("docker", "compose", *args, **kw)
 
 
-def pid():
-    return sh("docker", "inspect", "-f", "{{.State.Pid}}", container()).strip()
+def pid(alvo=None):
+    return sh("docker", "inspect", "-f", "{{.State.Pid}}", alvo or container()).strip()
 
 
 def container():
     return compose("ps", "-aq", "dnscrypt").strip()
 
 
-def na_rede(*comando, **kw):
-    return sh("nsenter", "-t", pid(), "-n", *comando, **kw)
+def na_rede(*comando, alvo=None):
+    return sh("nsenter", "-t", pid(alvo), "-n", *comando)
 
 
-def pacote(nome):
+def pacote(nome, dnssec=False):
+    """Pergunta A. Com dnssec, pede as assinaturas, como o AdGuard faz."""
     rotulos = b"".join(bytes([len(p)]) + p.encode() for p in nome.split("."))
-    return struct.pack(">6H", random.getrandbits(16), 0x0100, 1, 0, 0, 0) + rotulos + b"\0\0\1\0\1"
+    opt = b"\0" + struct.pack(">HHIH", 41, 4096, 0x8000, 0) if dnssec else b""
+    cabecalho = struct.pack(">6H", random.getrandbits(16), 0x0100, 1, 0, 0, bool(opt))
+    return cabecalho + rotulos + b"\0\0\1\0\1" + opt
 
 
 def valida(resposta):
@@ -61,9 +73,9 @@ def valida(resposta):
     return bool(resposta) and len(resposta) >= 12 and resposta[3] & 15 in (0, 3)
 
 
-def consultar(ip, nome, prazo=8):
+def consultar(ip, nome, prazo=8, dnssec=False):
     """Milissegundos até a resposta, ou None."""
-    pergunta = pacote(nome)
+    pergunta = pacote(nome, dnssec)
     inicio = time.monotonic()
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.settimeout(prazo)
@@ -136,9 +148,10 @@ def bloquear(*destinos):
         na_rede("iptables", "-I", "OUTPUT", "-d", d, "-j", "DROP")
 
 
-def bloquear_tudo():
+def bloquear_tudo(alvo=None):
     # A rede do compose continua, senão nem o AdGuard falaria com ele.
-    na_rede("iptables", "-A", "OUTPUT", "!", "-d", f"{REDE}0/24", "!", "-o", "lo", "-j", "DROP")
+    na_rede("iptables", "-A", "OUTPUT", "!", "-d", f"{REDE}0/24", "!", "-o", "lo", "-j", "DROP",
+            alvo=alvo)
 
 
 def liberar():
@@ -173,27 +186,107 @@ def parte_rotas():
         print(" ", linha)
 
 
-def parte_latencia():
-    def doh(conexao, nome):
-        inicio = time.monotonic()
-        conexao.request("POST", "/dns-query", pacote(nome),
-                        {"Content-Type": "application/dns-message"})
-        resposta = conexao.getresponse().read()
-        return (time.monotonic() - inicio) * 1000 if valida(resposta) else None
+def avulso(nome, pasta, imagem, *montagens):
+    """Container a mais na rede do ensaio, sem cache nem estado dos três fixos."""
+    sh("docker", "rm", "-f", nome, falha=False)
+    sh("docker", "run", "-d", "--name", nome, "--network", "dns-anonimo_dns",
+       "--tmpfs", "/log:mode=1777", *(p for m in montagens for p in ("-v", f"{pasta}/{m}")), imagem)
+    formato = '{{(index .NetworkSettings.Networks "dns-anonimo_dns").IPAddress}}'
+    ip = sh("docker", "inspect", "-f", formato, nome).strip()
+    esperar(lambda: consultar(ip, "example.com", 2) is not None, 25)
+    return ip
 
+
+def parte_latencia():
     sites = random.sample(SITES, len(SITES))
     print("Nomes reais, sem cache nosso, um por vez:")
     print("  dnscrypt-proxy (com relay):", resumo([consultar(DNSCRYPT, s) for s in sites]))
-    try:
-        conexao = http.client.HTTPSConnection(DOH, timeout=5)
-        doh(conexao, "example.com")  # abre a conexão, que o AdGuard também reaproveita
-        print("  DoH direto ao DNS4EU:", resumo([doh(conexao, s) for s in sites]))
-    except OSError as erro:
-        print("  DoH direto ao DNS4EU: sem conexão:", erro)
     print("  Unbound (cache vazio):", resumo([consultar(UNBOUND, s) for s in sites]))
     for s in sites:
         consultar(ADGUARD, s)
     print("  AdGuard, já em cache:", resumo([consultar(ADGUARD, s) for s in sites]))
+
+
+def parte_doh():
+    """O caminho direto, para comparar: outro AdGuard, com DoH e sem relay."""
+    with tempfile.TemporaryDirectory() as pasta:
+        with open("AdGuardHome-doh.yaml") as origem, open(f"{pasta}/AdGuardHome.yaml", "w") as copia:
+            copia.write(origem.read())
+        try:
+            ip = avulso("ensaio-doh", pasta, "adguard/adguardhome:v0.107.80", ":/opt/adguardhome/conf")
+            antes = na_reserva()
+            print("DoH direto, um por vez:", resumo([consultar(ip, s) for s in SITES]))
+            # Achar o endereço do DNS4EU também passa pelo Unbound.
+            print("  consultas ao Unbound no período:", na_reserva() - antes)
+            bloquear_tudo("ensaio-doh")
+            print("Sem rede, com prazo de 3 s:", resumo([consultar(ip, n, 15) for n in novos(3)]))
+        finally:
+            sh("docker", "rm", "-f", "ensaio-doh", falha=False)
+
+
+# Um defeito de cada vez. Não há variante com fragments_blocked: com relay, essa
+# opção faz o programa ignorar o resolvedor.
+VARIANTES = {
+    "como está": lambda c: c,
+    "sem pós-quântica": lambda c: "pqdnscrypt = false\n" + c,
+    "só TCP": lambda c: "force_tcp = true\n" + c,
+    "desiste mais cedo do UDP": lambda c: re.sub(r"(?m)^timeout = .*", "timeout = 700", c),
+}
+
+
+def medir_variante(numero, nome, pasta, vivas):
+    with open("dnscrypt-proxy.toml") as arquivo:
+        config = VARIANTES[nome](arquivo.read())
+    # O mesmo relay em todas, senão o sorteio se confunde com a variante.
+    for resolvedor, relay in vivas.items():
+        config = re.sub(rf"(server_name = '{re.escape(resolvedor)}', via = )\[.*?\]",
+                        lambda m: f"{m[1]}['{relay}']", config)
+    config = re.sub(r"server_names = .*", f"server_names = {list(vivas)}", config)
+    config += "\n[query_log]\nfile = '/log/consultas'\nformat = 'tsv'\n"
+    with open(f"{pasta}/{numero}.toml", "w") as arquivo:
+        arquivo.write(config)
+    container_ = f"ensaio-variante-{numero}"
+    ip = avulso(container_, pasta, "dns-anonimo-dnscrypt", f"{numero}.toml:/etc/dnscrypt-proxy.toml:ro",
+                "listas:/cache")
+    linhas = [f"{nome}:"]
+    for tipo, nomes in (("nomes comuns", COMUNS), ("nomes assinados", novos(40)),
+                        ("comuns, depois dos assinados", COMUNS)):
+        with ThreadPoolExecutor(5) as grupo:
+            tempos = list(grupo.map(lambda n: consultar(ip, n, dnssec=True), nomes))
+        tarde = sum(t is None or t > 1500 for t in tempos)
+        linhas.append(f"  {tipo}: {resumo(tempos)}; além de 1,5 s ou sem resposta: {tarde}")
+    contas = {}
+    for linha in sh("docker", "exec", container_, "cat", "/log/consultas").splitlines():
+        campos = linha.split("\t")
+        if len(campos) >= 7:
+            chave = campos[6], campos[4]
+            contas[chave] = contas.get(chave, 0) + 1
+    for (servidor, codigo), quantas in sorted(contas.items()):
+        linhas.append(f"    {servidor} {codigo}: {quantas}")
+    return "\n".join(linhas)
+
+
+def parte_perdas():
+    """Mede as variantes ao mesmo tempo, pelos mesmos relays, direto no dnscrypt-proxy."""
+    vivas = rotas()
+    print("Relays:", ", ".join(vivas.values()))
+    with tempfile.TemporaryDirectory() as pasta:
+        # Legível pelo usuário nobody do container.
+        os.chmod(pasta, 0o755)
+        os.mkdir(f"{pasta}/listas")
+        sh("docker", "cp", f"{container()}:/cache/.", f"{pasta}/listas")
+        os.chmod(f"{pasta}/listas", 0o777)
+        try:
+            with ThreadPoolExecutor() as grupo:
+                for saida in grupo.map(lambda v: medir_variante(v[0], v[1], pasta, vivas),
+                                       enumerate(VARIANTES)):
+                    print(saida)
+            with ThreadPoolExecutor(5) as grupo:
+                tempos = list(grupo.map(lambda n: consultar(UNBOUND, n, dnssec=True), novos(40)))
+            print("Unbound, para saber se os nomes assinados é que são lentos:", resumo(tempos))
+        finally:
+            for numero in range(len(VARIANTES)):
+                sh("docker", "rm", "-f", f"ensaio-variante-{numero}", falha=False)
 
 
 def parte_captura():
@@ -204,22 +297,32 @@ def parte_captura():
     time.sleep(1.5)
     print("AdGuard durante a captura:", pelo_adguard(40))
     pacotes = {}
-    for destino, porta in re.findall(r"IP [\d.]+ > ([\d.]+)\.(\d+):", captura.communicate()[0]):
+    # Sem porta é fragmento de um pacote grande, ou ICMP.
+    padrao = r"IP [\d.]+ > (\d+\.\d+\.\d+\.\d+)(?:\.(\d+))?:"
+    for destino, porta in re.findall(padrao, captura.communicate()[0]):
         # As respostas ao AdGuard e a esta máquina não saem da VM.
         if not destino.startswith(REDE) or destino == UNBOUND:
             pacotes[destino, porta] = pacotes.get((destino, porta), 0) + 1
     relays = {ip: nome for nome, ip in lista("relays.md").items()}
     resolvedores = {ip: nome for nome, ip in lista("public-resolvers.md").items()}
+    listas = {}
+    for host in LISTAS:
+        try:
+            listas.update({a[4][0]: host for a in socket.getaddrinfo(host, 443, socket.AF_INET)})
+        except OSError:
+            print("  não resolveu", host)
     ruins = 0
     for (destino, porta), quantos in sorted(pacotes.items()):
         # Relay antes: um mesmo IP pode oferecer os dois serviços.
         em_uso = relays.get(destino)
         if em_uso in rotas().values() and porta != "53":
-            nota = f"relay {em_uso}"
+            nota = f"relay {em_uso}" + ("" if porta else ", fragmento ou ICMP")
+        elif destino in listas and porta == "443":
+            nota = f"atualização das listas ({listas[destino]})"
         else:
             nota, ruins = f"INESPERADO: {resolvedores.get(destino, 'desconhecido')}", ruins + 1
-        print(f"  {destino}:{porta}  {quantos} pacotes  {nota}")
-    print("RESULTADO:", "só relays" if pacotes and not ruins else "saída inesperada ou captura vazia")
+        print(f"  {destino}:{porta or '-'}  {quantos} pacotes  {nota}")
+    print("RESULTADO:", "nenhuma consulta fora dos relays" if pacotes and not ruins else "saída inesperada ou captura vazia")
 
 
 def parte_queda_de_um_relay():
@@ -287,7 +390,9 @@ def parte_reinicio():
 PARTES = {
     "rotas": parte_rotas,
     "latencia": parte_latencia,
+    "doh": parte_doh,
     "captura": parte_captura,
+    "perdas": parte_perdas,
     "queda-de-um-relay": parte_queda_de_um_relay,
     "queda-das-rotas-em-uso": parte_queda_das_rotas_em_uso,
     "queda-de-todas": parte_queda_de_todas,
