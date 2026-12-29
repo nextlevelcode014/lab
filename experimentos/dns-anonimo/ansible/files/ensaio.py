@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mede o DNS anonimizado e derruba as rotas dele, uma parte por vez.
 
-Roda como root na VM, ao lado do compose. Leva uns três minutos. As quedas são
+Roda como root na VM, ao lado do compose. Leva uns cinco minutos. As quedas são
 regras de firewall dentro da rede do container, desfeitas no fim.
 """
 
@@ -234,6 +234,17 @@ VARIANTES = {
 }
 
 
+def contagem(container_):
+    """(resolvedor, código) => consultas, do log do dnscrypt-proxy."""
+    contas = {}
+    for linha in sh("docker", "exec", container_, "cat", "/log/consultas").splitlines():
+        campos = linha.split("\t")
+        if len(campos) >= 7:
+            chave = campos[6], campos[4]
+            contas[chave] = contas.get(chave, 0) + 1
+    return contas
+
+
 def medir_variante(numero, nome, pasta, vivas):
     with open("dnscrypt-proxy.toml") as arquivo:
         config = VARIANTES[nome](arquivo.read())
@@ -255,13 +266,7 @@ def medir_variante(numero, nome, pasta, vivas):
             tempos = list(grupo.map(lambda n: consultar(ip, n, dnssec=True), nomes))
         tarde = sum(t is None or t > 1500 for t in tempos)
         linhas.append(f"  {tipo}: {resumo(tempos)}; além de 1,5 s ou sem resposta: {tarde}")
-    contas = {}
-    for linha in sh("docker", "exec", container_, "cat", "/log/consultas").splitlines():
-        campos = linha.split("\t")
-        if len(campos) >= 7:
-            chave = campos[6], campos[4]
-            contas[chave] = contas.get(chave, 0) + 1
-    for (servidor, codigo), quantas in sorted(contas.items()):
+    for (servidor, codigo), quantas in sorted(contagem(container_).items()):
         linhas.append(f"    {servidor} {codigo}: {quantas}")
     return "\n".join(linhas)
 
@@ -287,6 +292,61 @@ def parte_perdas():
         finally:
             for numero in range(len(VARIANTES)):
                 sh("docker", "rm", "-f", f"ensaio-variante-{numero}", falha=False)
+
+
+PARES = [
+    ("plan9dns-fl", "anon-cs-fl"),
+    ("plan9dns-fl", "dnscry.pt-anon-miami-ipv4"),
+    ("scaleway-fr", "anon-cs-pt"),
+    ("scaleway-fr", "dnscry.pt-anon-lisbon-ipv4"),
+    ("dnscrypt.ca-ipv4", "anon-cs-montreal"),
+    ("dnscrypt.ca-ipv4", "anon-cs-nyc"),
+    ("dnscrypt.ca-ipv4", "dnscry.pt-anon-montreal-ipv4"),
+    ("dnscrypt.ca-ipv4", "dnscry.pt-anon-toronto-ipv4"),
+]
+
+
+def medir_par(numero, pasta):
+    resolvedor, relay = PARES[numero]
+    with open("dnscrypt-proxy.toml") as arquivo:
+        config = arquivo.read()
+    config = re.sub(r"server_names = .*", f"server_names = ['{resolvedor}']", config)
+    config = re.sub(r"(?s)routes = \[\n.*?\n\]",
+                    f"routes = [{{ server_name = '{resolvedor}', via = ['{relay}'] }}]", config)
+    config += "\n[query_log]\nfile = '/log/consultas'\nformat = 'tsv'\n"
+    with open(f"{pasta}/{numero}.toml", "w") as arquivo:
+        arquivo.write(config)
+    container_ = f"ensaio-par-{numero}"
+    titulo = f"{resolvedor} por {relay}"
+    ip = avulso(container_, pasta, "dns-anonimo-dnscrypt", f"{numero}.toml:/etc/dnscrypt-proxy.toml:ro",
+                "listas:/cache")
+    if not any(consultar(ip, "example.com", 2) for _ in range(2)):
+        return f"{titulo}: não respondeu"
+    # Uma por vez e com folga, como uma casa: rajada mediria o limite do relay.
+    tempos = []
+    for nome in novos(80):
+        tempos.append(consultar(ip, nome, 1.5, dnssec=True))
+        time.sleep(0.4)
+    falhas = "".join("x" if t is None else "." for t in tempos)
+    codigos = ", ".join(f"{c} {n}" for (_, c), n in sorted(contagem(container_).items()))
+    return (f"{titulo}: {falhas.count('x')} perdidas; {resumo(tempos)}\n"
+            f"    {falhas}\n    {codigos}")
+
+
+def parte_pares():
+    """Mede cada relay com o seu resolvedor, sozinho: qual par perde consultas."""
+    with tempfile.TemporaryDirectory() as pasta:
+        os.chmod(pasta, 0o755)
+        os.mkdir(f"{pasta}/listas")
+        sh("docker", "cp", f"{container()}:/cache/.", f"{pasta}/listas")
+        os.chmod(f"{pasta}/listas", 0o777)
+        try:
+            with ThreadPoolExecutor(len(PARES)) as grupo:
+                for saida in grupo.map(lambda n: medir_par(n, pasta), range(len(PARES))):
+                    print(saida, flush=True)
+        finally:
+            for numero in range(len(PARES)):
+                sh("docker", "rm", "-f", f"ensaio-par-{numero}", falha=False)
 
 
 def parte_captura():
@@ -393,6 +453,7 @@ PARTES = {
     "doh": parte_doh,
     "captura": parte_captura,
     "perdas": parte_perdas,
+    "pares": parte_pares,
     "queda-de-um-relay": parte_queda_de_um_relay,
     "queda-das-rotas-em-uso": parte_queda_das_rotas_em_uso,
     "queda-de-todas": parte_queda_de_todas,

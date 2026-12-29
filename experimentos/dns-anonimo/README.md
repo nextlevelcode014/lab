@@ -56,7 +56,7 @@ Os comandos rodam da raiz do repo. Os logs vão para a caixa de troca do agente.
 log=~/.local/share/sbx-agente/dns-anonimo-ensaio-$(date +%H%M).log; ssh -J root@proxmox lab@10.60.0.110 'sudo /opt/dns-anonimo/ensaio.py' > "$log" 2>&1; grep -E '^==|RESULTADO|FALHOU' "$log"
 ```
 
-Leva uns três minutos. Para repetir uma parte, passe o nome dela no fim
+Leva uns cinco minutos. Para repetir uma parte, passe o nome dela no fim
 (`ensaio.py latencia`).
 
 | Parte | O que olhar |
@@ -66,6 +66,7 @@ Leva uns três minutos. Para repetir uma parte, passe o nome dela no fim
 | `doh` | o caminho direto ao DNS4EU, e quanto a reserva dele demora sem rede |
 | `captura` | `RESULTADO: nenhuma consulta fora dos relays` |
 | `perdas` | quantas consultas passam de 1,5 s em cada variante da configuração, pelos mesmos relays |
+| `pares` | quantas consultas cada relay perde com o seu resolvedor, sozinho e sem reserva |
 | `queda-de-um-relay` | tudo respondido, e quanto foi pela reserva |
 | `queda-das-rotas-em-uso` | se ele troca de relay sozinho |
 | `queda-de-todas` | a reserva responde, em quanto tempo, e o healthcheck acusa |
