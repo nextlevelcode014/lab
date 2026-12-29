@@ -54,6 +54,7 @@ repositório estão nos arquivos versionados acima.
 | [observabilidade](experimentos/observabilidade/README.md) | Proxmox (VM 905) | Prometheus e Grafana: métricas de taxa, erros e latência de duas apps com falha injetada |
 | [nostr-vpn](experimentos/nostr-vpn/README.md) | Proxmox (VMs 904, 906–908) | nvpn como segundo nó de uma rede mesh (904) e uma rede nvpn só do lab, com admin próprio, para testes destrutivos (906–908) |
 | [audiobookshelf](experimentos/audiobookshelf/README.md) | Proxmox (VM 901) | Audiobookshelf: biblioteca, app no celular e backup que volta |
+| [dns-anonimo](experimentos/dns-anonimo/README.md) | Proxmox (VM 910) | AdGuard com dnscrypt-proxy por relays anônimos e Unbound de reserva: latência, captura e queda das rotas |
 | [artex](experimentos/artex/README.md) | Proxmox (VM 909) e Docker Sandboxes (nuvem) | Pentest autônomo com um modelo aberto em CPU, contra o Juice Shop |
 | [aws-base](experimentos/aws-base/README.md) | AWS (`eu-central-1`) | A base da AWS em etapas: VPC em duas zonas, e depois EC2, IAM role, ALB e Auto Scaling |
 | [k3s](experimentos/k3s/README.md) | AWS (`eu-central-1`) | Um cluster k3s em três máquinas EC2, com SSH por dentro do Session Manager, e o SearXNG e o Forgejo publicados com Helm |

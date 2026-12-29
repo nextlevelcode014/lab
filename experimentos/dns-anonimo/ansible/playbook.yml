@@ -1,0 +1,173 @@
+---
+# AdGuard, dnscrypt-proxy e Unbound numa VM do lab. Sem Tailscale e sem
+# segredo: o ensaio roda na própria VM, e o Ansible salta pelo Proxmox. A base
+# (cloud-init e DNS da VM) é a do experimento audiobookshelf.
+- name: DNS anonimizado no lab
+  hosts: dns_anonimo
+  become: true
+  gather_facts: false
+  vars:
+    dnscrypt_versao: "2.1.22"
+    # A chave com que o projeto assina os releases:
+    # https://github.com/DNSCrypt/dnscrypt-proxy/wiki/Updates
+    dnscrypt_chave: RWTk1xXqcTODeYttYMCMLo0YJHaFEHn7a3akqHlb/7QvIQXHVPxKbjB5
+    dnscrypt_pacote: "dnscrypt-proxy-linux_x86_64-{{ dnscrypt_versao }}.tar.gz"
+    dns_dir: /opt/dns-anonimo
+
+  pre_tasks:
+    - name: Esperar o SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+    # Mesmo motivo do experimento coolify: sem esperar, o apt briga pela
+    # trava com o cloud-init. O rc 2 é só o aviso de `user:` DEPRECATED.
+    - name: Esperar o cloud-init terminar
+      ansible.builtin.command: cloud-init status --wait --format json
+      register: lab_cloud_init
+      changed_when: false
+      failed_when: >-
+        lab_cloud_init.rc not in [0, 2]
+        or (lab_cloud_init.stdout | from_json).errors | length > 0
+
+    # DNS por TLS (porta 853): Quad9 primeiro e Cloudflare de reserva. Uma
+    # rede pode bloquear um provedor inteiro (53, 853 e 443); o resolved
+    # troca de servidor sozinho quando um falha. Cifrado, a rede também não vê o que o lab consulta.
+    #
+    # Os servidores vão no link eth0, com o nome para validar o certificado
+    # (#dns.quad9.net). O cloud-init já põe o Quad9 ali, mas sem nome, e o
+    # resolved usa o servidor do link antes do global: com TLS e sem nome, a
+    # consulta não completa. O DNS= vazio apaga a lista do netplan.
+    - name: Criar os diretórios de config do DNS
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - /etc/systemd/network/10-netplan-eth0.network.d
+        - /etc/systemd/resolved.conf.d
+
+    - name: Pôr o Quad9 e a Cloudflare com nome no eth0
+      ansible.builtin.copy:
+        dest: /etc/systemd/network/10-netplan-eth0.network.d/lab-dns.conf
+        mode: "0644"
+        content: |
+          # Gerido pelo Ansible (experimento do lab).
+          [Network]
+          DNS=
+          DNS=9.9.9.9#dns.quad9.net 1.1.1.1#cloudflare-dns.com 149.112.112.112#dns.quad9.net 1.0.0.1#cloudflare-dns.com
+          DNSOverTLS=yes
+      register: lab_dns_link
+
+    - name: Exigir TLS no resolved
+      ansible.builtin.copy:
+        dest: /etc/systemd/resolved.conf.d/lab-dns.conf
+        mode: "0644"
+        content: |
+          # Gerido pelo Ansible (experimento do lab).
+          [Resolve]
+          DNSOverTLS=yes
+      register: lab_dns_resolved
+
+    - name: Aplicar o DNS no eth0
+      ansible.builtin.shell: networkctl reload && networkctl reconfigure eth0
+      when: lab_dns_link is changed
+      changed_when: true
+
+    - name: Aplicar o DNS no resolved
+      ansible.builtin.systemd_service:
+        name: systemd-resolved
+        state: restarted
+      when: lab_dns_link is changed or lab_dns_resolved is changed
+
+    - name: Coletar fatos
+      ansible.builtin.setup:
+
+  tasks:
+    - name: Instalar o Docker, o minisign e as ferramentas do ensaio
+      ansible.builtin.apt:
+        name:
+          - docker.io
+          - docker-buildx
+          - docker-compose-v2
+          - iptables
+          - minisign
+          - tcpdump
+        update_cache: true
+
+    - name: Criar os diretórios
+      ansible.builtin.file:
+        path: "{{ dns_dir }}/{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: ["", adguard, dnscrypt, unbound, release]
+
+    - name: Baixar o release do dnscrypt-proxy e a assinatura
+      ansible.builtin.get_url:
+        url: "https://github.com/DNSCrypt/dnscrypt-proxy/releases/download/{{ dnscrypt_versao }}/{{ item }}"
+        dest: "{{ dns_dir }}/release/{{ item }}"
+        mode: "0644"
+      loop:
+        - "{{ dnscrypt_pacote }}"
+        - "{{ dnscrypt_pacote }}.minisig"
+
+    # Falha aqui para tudo: nada é extraído sem a assinatura conferida.
+    - name: Conferir a assinatura
+      ansible.builtin.command:
+        argv: [minisign, -Vm, "{{ dns_dir }}/release/{{ dnscrypt_pacote }}", -P, "{{ dnscrypt_chave }}"]
+      changed_when: false
+
+    - name: Extrair o binário para o build da imagem
+      ansible.builtin.unarchive:
+        src: "{{ dns_dir }}/release/{{ dnscrypt_pacote }}"
+        dest: "{{ dns_dir }}/dnscrypt"
+        remote_src: true
+        include: [linux-x86_64/dnscrypt-proxy]
+        extra_opts: [--strip-components=1]
+        owner: root
+        group: root
+
+    - name: Gravar o compose e as configurações
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ dns_dir }}/{{ item }}"
+        mode: "0644"
+      loop:
+        - compose.yml
+        - dnscrypt-proxy.toml
+        - unbound.conf
+        - dnscrypt/Dockerfile
+        - unbound/Dockerfile
+      register: dns_config
+
+    # Só na primeira vez: depois o arquivo é do AdGuard, que o reescreve.
+    - name: Gravar a configuração inicial do AdGuard
+      ansible.builtin.copy:
+        src: AdGuardHome.yaml
+        dest: "{{ dns_dir }}/adguard/AdGuardHome.yaml"
+        mode: "0600"
+        force: false
+
+    - name: Gravar o ensaio
+      ansible.builtin.copy:
+        src: ensaio.py
+        dest: "{{ dns_dir }}/ensaio.py"
+        mode: "0755"
+
+    # O bind mount de um arquivo trocado segue no conteúdo antigo até o
+    # container ser recriado.
+    - name: Subir os três
+      community.docker.docker_compose_v2:
+        project_src: "{{ dns_dir }}"
+        build: always
+        recreate: "{{ 'always' if dns_config is changed else 'auto' }}"
+
+    # Prova que há rota anônima: esta consulta não tem para onde cair.
+    - name: Esperar o dnscrypt-proxy responder
+      ansible.builtin.command:
+        argv: [docker, compose, exec, -T, dnscrypt, nslookup, -type=a, example.com, 127.0.0.1]
+        chdir: "{{ dns_dir }}"
+      register: dns_rota
+      until: dns_rota.rc == 0
+      retries: 12
+      delay: 5
+      changed_when: false

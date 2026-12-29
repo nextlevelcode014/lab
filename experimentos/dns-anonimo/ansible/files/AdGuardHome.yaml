@@ -1,0 +1,18 @@
+# Ponto de partida: o AdGuard completa e reescreve este arquivo ao subir.
+http:
+  address: 0.0.0.0:80
+users: []
+dns:
+  bind_hosts: [0.0.0.0]
+  port: 53
+  # As consultas do ensaio vêm todas do mesmo IP; o padrão (20/s) as cortaria.
+  ratelimit: 0
+  upstream_dns: ["172.30.53.3:53"]
+  fallback_dns: ["172.30.53.4:53"]
+  bootstrap_dns: ["172.30.53.4:53"]
+  upstream_mode: load_balance
+  # Ele tenta o upstream duas vezes antes da reserva: 3 s no total. Com 3s aqui
+  # seriam 6, e a glibc desiste em 5.
+  upstream_timeout: 1500ms
+  cache_enabled: true
+schema_version: 34

@@ -29,6 +29,7 @@ CONSUMIDORES = {
     Path("modules/proxmox-vm"): {
         EXPERIMENTOS / "audiobookshelf",
         EXPERIMENTOS / "coolify",
+        EXPERIMENTOS / "dns-anonimo",
         EXPERIMENTOS / "docker-mailserver",
         EXPERIMENTOS / "nostr-vpn",
         EXPERIMENTOS / "observabilidade",
